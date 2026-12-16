@@ -1,0 +1,290 @@
+/* Orbit desktop chrome shared styles (WebView2, zero external resources) */
+:root {
+  --canopy: var(--ff-canopy);
+  --canopy-hi: var(--ff-canopy-hi);
+  --canopy-deep: var(--ff-canopy-deep);
+  --sky: var(--ff-sky);
+  --hold: var(--ff-hold);
+  --cutaway: var(--ff-cutaway);
+  --landed: var(--ff-landed);
+  --ink: var(--ff-ink);
+  --ink-2: var(--ff-ink-2);
+  --ink-3: var(--ff-ink-3);
+  --hairline: var(--ff-hairline);
+  --hairline-strong: var(--ff-hairline-strong);
+  --surface: var(--ff-surface);
+  --surface-sunken: var(--ff-surface-sunken);
+  --material-tint: var(--ff-material-tint);
+  --stratos: var(--ff-stratos);
+  --radius-bubble: var(--ff-radius-bubble);
+  --radius-popover: var(--ff-radius-popover);
+  --radius-window: var(--ff-radius-window);
+  --radius-card: var(--ff-radius-card);
+  --radius-field: var(--ff-radius-field);
+  --radius-button: var(--ff-radius-button);
+  --radius-keycap: var(--ff-radius-keycap);
+  --space-1: var(--ff-space-4);
+  --space-2: var(--ff-space-6);
+  --space-3: var(--ff-space-8);
+  --space-4: var(--ff-space-12);
+  --space-5: var(--ff-space-16);
+  --space-6: var(--ff-space-20);
+  --space-7: var(--ff-space-24);
+  --space-8: var(--ff-space-32);
+  --popover-padding: var(--ff-space-popover);
+  --duration-snap: var(--ff-dur-micro);
+  --duration-quick: var(--ff-dur-fast);
+  --duration-medium: var(--ff-dur-base);
+  --duration-settle: var(--ff-dur-slow);
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink);
+  background: transparent;
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+body.solid {
+  background: var(--surface);
+}
+
+@media (forced-colors: active) {
+  :root {
+    --surface: Canvas;
+    --surface-sunken: Canvas;
+    --ink: CanvasText;
+    --ink-2: CanvasText;
+    --ink-3: GrayText;
+    --hairline: ButtonText;
+    --hairline-strong: ButtonText;
+    --canopy: Highlight;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+:focus-visible {
+  outline: 2px solid var(--canopy);
+  outline-offset: 2px;
+}
+
+button, input, select, textarea {
+  font: inherit;
+  color: inherit;
+}
+
+.mono {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.selectable {
+  user-select: text;
+}
+
+.muted {
+  color: var(--ink-2);
+}
+
+.caption {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-3);
+}
+
+.title {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.headline {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.display {
+  font-size: 26px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: var(--radius-button);
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid var(--hairline-strong);
+  background: var(--surface);
+  cursor: pointer;
+  transition: background var(--duration-snap) ease, opacity var(--duration-snap) ease;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--surface-sunken);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: var(--canopy);
+  border-color: var(--canopy);
+  color: #FFFFFF;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--canopy-deep);
+}
+
+.btn-link {
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-link:hover:not(:disabled) {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
+.card {
+  background: var(--surface-sunken);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  padding: 10px 12px;
+}
+
+.card-warn {
+  border-color: color-mix(in srgb, var(--hold) 60%, transparent);
+}
+
+.pill-segments {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  background: var(--surface-sunken);
+  border-radius: var(--radius-field);
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--hairline);
+}
+
+.pill-segments button {
+  border: none;
+  background: transparent;
+  border-radius: 6px;
+  padding: 5px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.pill-segments button[aria-checked="true"] {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.keycap {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--surface);
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  display: inline-block;
+  flex: none;
+}
+
+.divider {
+  height: 1px;
+  background: var(--hairline);
+  width: 100%;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.field-input {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: var(--radius-field);
+  border: 1px solid var(--hairline-strong);
+  background: var(--surface-sunken);
+}
+
+.field-input:focus {
+  border-color: var(--canopy);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.mark {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: linear-gradient(145deg, var(--canopy-hi), var(--canopy));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #FFFFFF;
+  font-weight: 700;
+  font-size: 11px;
+  flex: none;
+}
+
+.mark-logo {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  object-fit: cover;
+  display: inline-block;
+  flex: none;
+}

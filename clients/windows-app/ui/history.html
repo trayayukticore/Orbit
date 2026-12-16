@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Orbit History</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="app.css">
+  <style>
+    body { background: var(--surface); height: 100vh; display: flex; }
+    aside { width: 240px; border-right: 1px solid var(--hairline); display: flex; flex-direction: column; padding: 12px; gap: 10px; background: var(--surface-sunken); }
+    main { flex: 1; padding: 20px; overflow: auto; display: flex; flex-direction: column; gap: 14px; }
+    .hist-item { text-align: left; width: 100%; border: none; background: transparent; padding: 8px; border-radius: 7px; cursor: pointer; display: flex; align-items: center; gap: 8px; }
+    .hist-item[aria-selected="true"] { background: var(--surface); box-shadow: 0 1px 2px rgba(0,0,0,0.06); }
+    .clock-bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--surface-sunken); flex: 1; }
+  </style>
+</head>
+<body>
+  <aside aria-label="Task list">
+    <input id="search-box" class="field-input" type="search" placeholder="Search tasks" aria-label="Search tasks">
+    <div id="task-list" style="flex:1;overflow:auto;"></div>
+  </aside>
+  <main aria-label="Task details">
+    <div id="empty-detail" class="muted">No tasks yet</div>
+    <div id="task-detail" class="hidden" style="display:flex;flex-direction:column;gap:14px;">
+      <div>
+        <h1 id="detail-title" class="title"></h1>
+        <div id="detail-meta" class="caption" style="margin-top:4px;"></div>
+      </div>
+      <div id="detail-notes" class="card hidden"></div>
+      <div class="row" style="gap:12px;" aria-hidden="true">
+        <span class="caption"><span class="dot" style="background:var(--ink-3);"></span> See</span>
+        <span class="caption"><span class="dot" style="background:var(--canopy);"></span> Think</span>
+        <span class="caption"><span class="dot" style="background:var(--canopy-hi);"></span> Act</span>
+        <span class="caption"><span class="dot" style="background:var(--sky);"></span> App</span>
+      </div>
+      <div id="detail-steps" class="card" style="padding:0;"></div>
+      <div class="row">
+        <button id="btn-replay" class="btn" type="button">Replay in Dry-run</button>
+        <button id="btn-copy-log" class="btn" type="button">Copy log</button>
+        <button id="btn-delete-task" class="btn" type="button">Delete</button>
+        <span id="hist-feedback" class="caption"></span>
+      </div>
+    </div>
+  </main>
+  <script src="common.js"></script>
+  <script src="history.js"></script>
+</body>
+</html>

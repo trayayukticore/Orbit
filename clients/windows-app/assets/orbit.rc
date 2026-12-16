@@ -1,0 +1,2 @@
+// Windows application icon resource for Orbit.exe (compiled via windres/rc.exe).
+1 ICON "orbit.ico"

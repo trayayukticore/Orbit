@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Orbit Settings</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="app.css">
+  <style>
+    body { background: var(--surface); height: 100vh; display: flex; }
+    nav.sidebar { width: 170px; border-right: 1px solid var(--hairline); background: var(--surface-sunken); padding: 12px 8px; display: flex; flex-direction: column; gap: 4px; }
+    nav.sidebar button { text-align: left; border: none; background: transparent; padding: 8px 10px; border-radius: 7px; cursor: pointer; font-weight: 500; }
+    nav.sidebar button[aria-selected="true"] { background: var(--surface); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,0.06); }
+    main.content { flex: 1; padding: 18px 22px; overflow: auto; display: flex; flex-direction: column; gap: 16px; }
+    .form-group { display: flex; flex-direction: column; gap: 10px; }
+    .group-title { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-3); }
+    .setting-row { display: flex; align-items: flex-start; gap: 12px; justify-content: space-between; padding: 4px 0; }
+    .setting-label { flex: 1; }
+    .setting-sub { font-size: 12px; color: var(--ink-2); margin-top: 2px; }
+  </style>
+</head>
+<body>
+  <nav class="sidebar" aria-label="Settings panes">
+    <button type="button" data-pane="general" aria-selected="true">General</button>
+    <button type="button" data-pane="voice" aria-selected="false">Voice</button>
+    <button type="button" data-pane="models" aria-selected="false">Models</button>
+    <button type="button" data-pane="safety" aria-selected="false">Safety</button>
+    <button type="button" data-pane="shortcuts" aria-selected="false">Shortcuts</button>
+    <button type="button" data-pane="privacy" aria-selected="false">Privacy</button>
+    <button type="button" data-pane="about" aria-selected="false">About</button>
+  </nav>
+
+  <main class="content" aria-label="Settings details">
+    <h1 id="pane-title" class="title">General</h1>
+
+    <section id="pane-general" class="form-group">
+      <div class="group-title">Behaviour</div>
+      <div class="card form-group">
+        <div class="setting-row">
+          <div class="setting-label">Input mode</div>
+          <div id="set-mode-seg" class="pill-segments" style="width:300px;" role="radiogroup" aria-label="Input mode">
+            <button type="button" role="radio" data-mode="dry-run">Dry-run</button>
+            <button type="button" role="radio" data-mode="background">Background</button>
+            <button type="button" role="radio" data-mode="drive">Drive</button>
+            <button type="button" role="radio" data-mode="guide">Guide</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div class="setting-label">
+            <div>Speed</div>
+            <div class="setting-sub">Careful waits for the screen to settle after every step.</div>
+          </div>
+          <div class="row">
+            <span class="caption">Careful</span>
+            <input id="rng-speed" type="range" min="0" max="1" step="0.5" aria-label="Speed">
+            <span class="caption">Fast</span>
+          </div>
+        </div>
+        <label class="setting-row">
+          <span class="setting-label">Show the buddy</span>
+          <input id="chk-show-buddy" type="checkbox">
+        </label>
+        <label class="setting-row">
+          <span class="setting-label">Follow my cursor when idle</span>
+          <input id="chk-follow-cursor" type="checkbox">
+        </label>
+      </div>
+
+      <div class="group-title">Drawing on screen</div>
+      <div class="card form-group">
+        <label class="setting-row">
+          <span class="setting-label">
+            <div>Let Orbit draw on my screen</div>
+            <div class="setting-sub">Boxes, arrows, numbered steps, notes and written answers. Esc clears them; click one to dismiss it.</div>
+          </span>
+          <input id="chk-drawing-on" type="checkbox">
+        </label>
+        <label class="setting-row">
+          <span class="setting-label">
+            <div>Let the model see its drawings</div>
+            <div class="setting-sub">On: the drawings are in screenshots so the model can check them. Private mode never includes them.</div>
+          </span>
+          <input id="chk-drawings-visible" type="checkbox">
+        </label>
+        <div class="setting-row">
+          <span class="setting-label">Pointer speed</span>
+          <div id="cursor-speed-seg" class="pill-segments" style="width:220px;" role="radiogroup" aria-label="Pointer speed">
+            <button type="button" role="radio" data-speed="slow">Slow</button>
+            <button type="button" role="radio" data-speed="normal">Normal</button>
+            <button type="button" role="radio" data-speed="fast">Fast</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="group-title">Startup</div>
+      <div class="card form-group">
+        <label class="setting-row">
+          <span class="setting-label">Open Orbit at login</span>
+          <input id="chk-autostart" type="checkbox">
+        </label>
+        <div id="autostart-note" class="setting-sub hidden"></div>
+        <label class="setting-row">
+          <span class="setting-label">
+            <div>Check for updates daily</div>
+            <div class="setting-sub">Verifies signed release manifests only; never downloads automatically.</div>
+          </span>
+          <input id="chk-update-daily" type="checkbox">
+        </label>
+        <div class="setting-row">
+          <span class="setting-label">Onboarding</span>
+          <button id="btn-run-onboarding" class="btn" type="button">Run onboarding again</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="pane-safety" class="form-group hidden">
+      <div class="group-title">Safety</div>
+      <div class="card form-group">
+        <label class="setting-row">
+          <span class="setting-label">
+            <div>Ask before sending, deleting, paying or entering a password</div>
+            <div class="setting-sub">Everything else runs without asking. Off: Orbit never asks.</div>
+          </span>
+          <input id="chk-confirm-risky" type="checkbox">
+        </label>
+        <div class="setting-row">
+          <span class="setting-label">
+            <div>Countdown (seconds)</div>
+            <div class="setting-sub">How long a confirmation waits. If you don't choose Now, Orbit does not do it.</div>
+          </span>
+          <div class="row">
+            <button id="btn-cd-dec" class="btn" type="button" aria-label="Decrease countdown">-</button>
+            <span id="txt-countdown" class="mono" style="min-width:34px;text-align:center;">3 s</span>
+            <button id="btn-cd-inc" class="btn" type="button" aria-label="Increase countdown">+</button>
+          </div>
+        </div>
+        <label class="setting-row">
+          <span class="setting-label">
+            <div>Allow Drive mode</div>
+            <div class="setting-sub">Drive uses your real mouse and keyboard. Press Esc twice to stop.</div>
+          </span>
+          <input id="chk-drive-consent" type="checkbox">
+        </label>
+        <div class="setting-row">
+          <span class="setting-label">Stop</span>
+          <span class="muted">Esc twice within 1.0 s, always on</span>
+        </div>
+        <div class="setting-row">
+          <span class="setting-label">
+            <div>Pointer tolerance</div>
+            <div class="setting-sub">Used in Drive and Dry-run to tell intentional takeover from pointer drift.</div>
+          </span>
+          <div id="tol-seg" class="pill-segments" style="width:240px;" role="radiogroup" aria-label="Pointer tolerance">
+            <button type="button" role="radio" data-tol="sensitive">Sensitive</button>
+            <button type="button" role="radio" data-tol="standard">Standard</button>
+            <button type="button" role="radio" data-tol="assistive">Assistive</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="pane-models" class="form-group hidden">
+      <div class="group-title">Provider and Model</div>
+      <div class="card form-group">
+        <div class="setting-row">
+          <label for="sel-provider" class="setting-label">Provider</label>
+          <select id="sel-provider" class="field-input" style="width:240px;"></select>
+        </div>
+        <div class="setting-row">
+          <label for="inp-model" class="setting-label">Model</label>
+          <input id="inp-model" class="field-input mono" style="width:240px;" type="text">
+        </div>
+        <div id="provider-hint" class="setting-sub"></div>
+      </div>
+
+      <div class="group-title">API Keys (Windows Credential Manager)</div>
+      <div id="keys-list" class="card form-group"></div>
+
+      <div class="group-title">Brain</div>
+      <div class="card form-group">
+        <label class="setting-row">
+          <span class="setting-label">Start brain automatically</span>
+          <input id="chk-auto-brain" type="checkbox">
+        </label>
+        <div class="setting-row">
+          <label for="inp-brain-url" class="setting-label">Brain URL</label>
+          <input id="inp-brain-url" class="field-input mono" style="width:280px;" type="text">
+        </div>
+      </div>
+    </section>
+
+    <section id="pane-privacy" class="form-group hidden">
+      <div class="group-title">Screen Sharing</div>
+      <div class="card form-group">
+        <div class="setting-row">
+          <span class="setting-label">Share scope</span>
+          <div id="cap-seg" class="pill-segments" style="width:220px;" role="radiogroup" aria-label="Capture mode">
+            <button type="button" role="radio" data-cap="screen">Whole screen</button>
+            <button type="button" role="radio" data-cap="app">Private mode</button>
+          </div>
+        </div>
+        <div id="set-private-row" class="setting-row hidden">
+          <label for="sel-set-private-app" class="setting-label">App to share</label>
+          <select id="sel-set-private-app" class="field-input" style="width:240px;"></select>
+        </div>
+        <label class="setting-row">
+          <span class="setting-label">
+            <div>Let the model see Orbit</div>
+            <div class="setting-sub">Off by default: Orbit windows stay hidden from screen capture.</div>
+          </span>
+          <input id="chk-see-freefall" type="checkbox">
+        </label>
+      </div>
+
+      <div class="group-title">Memory and Per-App Notes</div>
+      <div class="card form-group">
+        <label class="setting-row">
+          <span class="setting-label">
+            <div>Remember recent tasks and preferences</div>
+            <div class="setting-sub">Stored locally in %LOCALAPPDATA%\Orbit and sent only as planner context.</div>
+          </span>
+          <input id="chk-memory" type="checkbox">
+        </label>
+        <div class="setting-row">
+          <span class="setting-label">Clear saved memory</span>
+          <button id="btn-clear-memory" class="btn" type="button">Clear memory</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="pane-shortcuts" class="form-group hidden">
+      <div class="group-title">Global Shortcuts</div>
+      <div class="card form-group">
+        <div class="setting-row">
+          <span class="setting-label">Talk (hold)</span>
+          <span id="sc-talk" class="keycap">Ctrl+Space</span>
+        </div>
+        <div class="setting-row">
+          <span class="setting-label">Open command box</span>
+          <span id="sc-open" class="keycap">Ctrl+Shift+Space</span>
+        </div>
+        <div class="setting-row">
+          <span class="setting-label">Emergency stop</span>
+          <span class="keycap">Esc twice (fixed)</span>
+        </div>
+        <div id="sc-warning" class="setting-sub" style="color:var(--hold);"></div>
+      </div>
+    </section>
+
+    <section id="pane-voice" class="form-group hidden">
+      <div class="group-title">Microphone &amp; Speech-to-Text</div>
+      <div class="card form-group">
+        <div class="setting-row">
+          <label for="sel-mic" class="setting-label">Microphone</label>
+          <select id="sel-mic" class="field-input" style="width:240px;"></select>
+        </div>
+        <div class="setting-row">
+          <label for="sel-lang" class="setting-label">Language</label>
+          <select id="sel-lang" class="field-input" style="width:240px;"></select>
+        </div>
+        <label class="setting-row">
+          <span class="setting-label">Voice stays on this PC</span>
+          <input id="chk-voice-local" type="checkbox">
+        </label>
+      </div>
+      <div class="group-title">Spoken Replies</div>
+      <div class="card form-group">
+        <label class="setting-row">
+          <span class="setting-label">Speak replies</span>
+          <input id="chk-voice-on" type="checkbox">
+        </label>
+        <div class="setting-row">
+          <label for="sel-voice-engine" class="setting-label">Engine</label>
+          <select id="sel-voice-engine" class="field-input" style="width:200px;">
+            <option value="system">On this PC (Windows Speech)</option>
+            <option value="openai">OpenAI (cloud)</option>
+          </select>
+        </div>
+      </div>
+    </section>
+
+    <section id="pane-about" class="form-group hidden">
+      <div class="card form-group">
+        <div class="row" style="gap:10px;">
+          <img class="mark-logo" style="width:28px;height:28px;" src="orbit-logo.png" alt="" aria-hidden="true">
+          <div>
+            <div class="headline">Orbit for Windows</div>
+            <div id="about-version" class="caption">Version 0.2.0</div>
+          </div>
+        </div>
+        <div class="setting-sub">Local logs &amp; settings live only under %LOCALAPPDATA%\Orbit with current-user permissions. Keys live in Windows Credential Manager.</div>
+        <div>
+          <button id="btn-check-updates" class="btn" type="button">Check for Updates…</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="common.js"></script>
+  <script src="settings.js"></script>
+</body>
+</html>

@@ -1,0 +1,90 @@
+/* Generated from freefall-ui-core::theme::tokens_css() */
+/* Generated from freefall-ui-core::theme — do not edit by hand. */
+:root {
+  --ff-canopy: #FF6233;
+  --ff-canopy-hi: #FF8F61;
+  --ff-canopy-deep: #E34A1C;
+  --ff-canopy-soft: rgba(255, 98, 51, 0.12);
+  --ff-sky: #5E9BFF;
+  --ff-hold: #F2A600;
+  --ff-hold-deep: #D48A00;
+  --ff-cutaway: #E3365A;
+  --ff-landed: #1FA971;
+  --ff-ink: #15171C;
+  --ff-ink-2: #5A606C;
+  --ff-ink-3: #8C919C;
+  --ff-hairline: rgba(21, 23, 28, 0.10);
+  --ff-hairline-strong: rgba(21, 23, 28, 0.16);
+  --ff-surface: #FFFFFF;
+  --ff-surface-sunken: #F2F3F5;
+  --ff-material-tint: rgba(255, 255, 255, 0.72);
+  --ff-stratos: #0E1222;
+--ff-radius-bubble: 14px;
+--ff-radius-popover: 14px;
+--ff-radius-window: 12px;
+--ff-radius-card: 10px;
+--ff-radius-field: 8px;
+--ff-radius-button: 7px;
+--ff-radius-segment: 7px;
+--ff-radius-keycap: 8px;
+--ff-space-4: 4px;
+--ff-space-6: 6px;
+--ff-space-8: 8px;
+--ff-space-12: 12px;
+--ff-space-16: 16px;
+--ff-space-20: 20px;
+--ff-space-24: 24px;
+--ff-space-32: 32px;
+--ff-space-popover: 14px;
+--ff-dur-micro: 0.12s;
+--ff-dur-fast: 0.18s;
+--ff-dur-base: 0.24s;
+--ff-dur-slow: 0.4s;
+--ff-font-sans: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+--ff-font-mono: "Cascadia Mono", Consolas, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+:root {
+  --ff-canopy: #FF7246;
+  --ff-canopy-hi: #FF9C73;
+  --ff-canopy-deep: #F0582B;
+  --ff-canopy-soft: rgba(255, 114, 70, 0.16);
+  --ff-sky: #7EAFFF;
+  --ff-hold: #FFBB2E;
+  --ff-hold-deep: #E8A010;
+  --ff-cutaway: #FF5577;
+  --ff-landed: #38C98B;
+  --ff-ink: #F3F4F7;
+  --ff-ink-2: #A4A9B5;
+  --ff-ink-3: #6D7380;
+  --ff-hairline: rgba(255, 255, 255, 0.09);
+  --ff-hairline-strong: rgba(255, 255, 255, 0.16);
+  --ff-surface: #1D1F26;
+  --ff-surface-sunken: #15171C;
+  --ff-material-tint: rgba(30, 32, 40, 0.78);
+  --ff-stratos: #0E1222;
+}
+}
+
+@media (prefers-reduced-motion: reduce) {
+:root {
+--ff-dur-micro: 0s;
+--ff-dur-fast: 0s;
+--ff-dur-base: 0s;
+--ff-dur-slow: 0s;
+}
+}
+
+@media (forced-colors: active) {
+:root {
+--ff-surface: Canvas;
+--ff-surface-sunken: Canvas;
+--ff-ink: CanvasText;
+--ff-ink-2: CanvasText;
+--ff-ink-3: GrayText;
+--ff-hairline: CanvasText;
+--ff-hairline-strong: Highlight;
+--ff-canopy: Highlight;
+}
+}
