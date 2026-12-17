@@ -55,6 +55,12 @@ pub fn build_child_env(
         "NUMBER_OF_PROCESSORS",
         "PROCESSOR_ARCHITECTURE",
         "PROGRAMDATA",
+        // Proxy settings must reach the brain, or provider calls fail
+        // "no internet" on proxy-required networks.
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
     ];
     let mut env = BTreeMap::new();
     for (k, v) in system_env {

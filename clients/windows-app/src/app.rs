@@ -638,6 +638,10 @@ mod win_app {
             if kind == ChromeKind::Onboarding && self.first_run_step == FirstRunStep::Permissions {
                 self.start_permission_checks();
             }
+            if kind == ChromeKind::Onboarding && self.first_run_step == FirstRunStep::Connected {
+                // Resuming on step 3 must run the checks, not sit at Pending.
+                self.start_connected_checks();
+            }
             self.push_all_views();
         }
 
@@ -1957,6 +1961,18 @@ mod win_app {
                     self.push_onboarding_state();
                     return;
                 }
+            }
+            // Step 1 consent named the previous provider's recipients; if
+            // the user switched provider here, re-accept for the new one
+            // (they just chose it) or the brain would never start.
+            if !self.settings.disclosure_recipients.is_empty() {
+                let rec = self.recipients_now();
+                let mut c = self.consent();
+                c.accept(&rec);
+                self.settings.disclosure_recipients = c
+                    .accepted
+                    .map(|set| set.into_iter().collect())
+                    .unwrap_or_default();
             }
             let _ = save_settings(&self.settings);
             self.api_note = Some("Saved. Starting the brain…".into());
