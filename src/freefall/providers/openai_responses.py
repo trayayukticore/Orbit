@@ -7,6 +7,7 @@ from dataclasses import asdict
 
 import httpx
 
+from ._http import client, http_error, plain_transport_error
 from .base import Frame, Message, ProviderError, StreamTiming
 
 
@@ -50,8 +51,9 @@ class OpenAIResponses:
         key = self.api_key or os.environ.get("OPENAI_API_KEY")
         if not key:
             raise ProviderError("no OpenAI API key (set OPENAI_API_KEY)")
-        async with httpx.AsyncClient(timeout=60) as client:
-            async with client.stream(
+        yielded = False
+        try:
+            async with client(self.base_url).stream(
                 "POST",
                 f"{self.base_url}/responses",
                 headers={"Authorization": f"Bearer {key}"},
@@ -59,7 +61,7 @@ class OpenAIResponses:
             ) as response:
                 self.timing.mark_headers()
                 if not response.is_success:
-                    raise ProviderError(f"OpenAI Responses: HTTP {response.status_code}")
+                    raise http_error(response.status_code, httpx.URL(self.base_url).host, await response.aread())
                 async for line in response.aiter_lines():
                     if not line.startswith("data:"):
                         continue
@@ -70,9 +72,17 @@ class OpenAIResponses:
                     event = json.loads(data)
                     kind = event["type"]
                     if kind == "response.output_text.delta":
-                        self.timing.mark_token()
+                        if event["delta"]:
+                            yielded = True
+                            self.timing.mark_token()
                         yield event["delta"]
                     elif kind == "response.completed":
+                        if not yielded:
+                            raise ProviderError(
+                                f"openai model {self.model}: it returned no text. "
+                                "Pick another model in Settings > Models.",
+                                code="empty_reply",
+                            )
                         self.timing.mark_done()
                         usage = event["response"].get("usage") or {}
                         self.timing.input_tokens = usage.get("input_tokens")
@@ -86,6 +96,8 @@ class OpenAIResponses:
                     ):
                         raise ProviderError(f"OpenAI Responses: {kind}")
                 raise ProviderError("Responses stream ended prematurely")
+        except httpx.TransportError as exc:
+            raise plain_transport_error(exc, f"{self.base_url}/responses") from exc
 
 
 def create(model, config):

@@ -318,3 +318,182 @@ mod tests {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// First-run flow (3 steps): Permissions -> API setup -> Connected.
+// This is what a fresh Orbit.exe launch shows full-window. The 5-step
+// OnboardingFlow above remains for the legacy resume/selftest contract.
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FirstRunStep {
+    #[default]
+    Permissions,
+    Api,
+    Connected,
+}
+
+impl FirstRunStep {
+    pub const ALL: [Self; 3] = [Self::Permissions, Self::Api, Self::Connected];
+
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Permissions => "fr-permissions",
+            Self::Api => "fr-api",
+            Self::Connected => "fr-connected",
+        }
+    }
+
+    /// Maps a persisted resume key (new or legacy 5-step) to a first-run step.
+    /// Legacy keys restart at Permissions so consent is re-shown, except a
+    /// legacy Practice resume which had already passed consent + permissions.
+    pub fn from_resume_key(key: Option<&str>) -> Self {
+        match key {
+            Some("fr-api") => Self::Api,
+            Some("fr-connected") | Some("practice") => Self::Connected,
+            _ => Self::Permissions,
+        }
+    }
+
+    pub const fn number(self) -> usize {
+        self as usize + 1
+    }
+
+    pub const fn next(self) -> Option<Self> {
+        match self {
+            Self::Permissions => Some(Self::Api),
+            Self::Api => Some(Self::Connected),
+            Self::Connected => None,
+        }
+    }
+
+    pub const fn back(self) -> Option<Self> {
+        match self {
+            Self::Permissions => None,
+            Self::Api => Some(Self::Permissions),
+            Self::Connected => Some(Self::Api),
+        }
+    }
+}
+
+/// One live check row in the first-run UI (status tick).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CheckState {
+    #[default]
+    Pending,
+    Checking,
+    Ok,
+    /// Usable, but the user should know (quiet mic, empty model reply, ...).
+    Warn,
+    Failed,
+}
+
+impl CheckState {
+    pub const fn wire(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Checking => "checking",
+            Self::Ok => "ok",
+            Self::Warn => "warn",
+            Self::Failed => "failed",
+        }
+    }
+
+    pub const fn settled(self) -> bool {
+        matches!(self, Self::Ok | Self::Warn | Self::Failed)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PermissionChecks {
+    pub mic: CheckState,
+    pub capture: CheckState,
+    /// User ticked "share my screen / app text with the provider" (disclosure).
+    pub share_consent: bool,
+    /// User ticked "let Orbit control mouse/keyboard" (Drive consent).
+    pub desktop_control: bool,
+    pub esc_tested: bool,
+}
+
+impl PermissionChecks {
+    /// Mic/capture problems never block typed tasks; only the Share consent
+    /// gate blocks leaving step 1 (no frame may leave the PC before it).
+    pub const fn can_continue(&self) -> bool {
+        self.share_consent
+    }
+
+    /// Drive-ready at Start needs explicit desktop-control consent AND a
+    /// passed Esc-twice emergency-stop test.
+    pub const fn drive_ready(&self) -> bool {
+        self.desktop_control && self.esc_tested
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ConnectedChecks {
+    pub brain: CheckState,
+    pub provider: CheckState,
+    pub model_reply: CheckState,
+}
+
+impl ConnectedChecks {
+    /// Start needs a live brain; provider/model rows may warn (e.g. free
+    /// model rate-limited) but must not still be running or hard-failed
+    /// without the user seeing it. A Failed provider row still allows Start
+    /// only via the explicit "Start anyway" path in the UI, not here.
+    pub const fn can_start(&self) -> bool {
+        matches!(self.brain, CheckState::Ok)
+            && !matches!(self.provider, CheckState::Checking | CheckState::Failed)
+            && !matches!(self.model_reply, CheckState::Checking)
+    }
+}
+
+#[cfg(test)]
+mod first_run_tests {
+    use super::*;
+
+    #[test]
+    fn first_run_steps_and_legacy_resume_keys() {
+        assert_eq!(FirstRunStep::from_resume_key(None), FirstRunStep::Permissions);
+        assert_eq!(FirstRunStep::from_resume_key(Some("share")), FirstRunStep::Permissions);
+        assert_eq!(FirstRunStep::from_resume_key(Some("fr-api")), FirstRunStep::Api);
+        assert_eq!(FirstRunStep::from_resume_key(Some("practice")), FirstRunStep::Connected);
+        assert_eq!(FirstRunStep::Permissions.next(), Some(FirstRunStep::Api));
+        assert_eq!(FirstRunStep::Connected.next(), None);
+        assert_eq!(FirstRunStep::Connected.back(), Some(FirstRunStep::Api));
+    }
+
+    #[test]
+    fn consent_gates_step1_but_mic_and_capture_do_not() {
+        let mut p = PermissionChecks {
+            mic: CheckState::Failed,
+            capture: CheckState::Failed,
+            ..Default::default()
+        };
+        assert!(!p.can_continue());
+        p.share_consent = true;
+        assert!(p.can_continue());
+        assert!(!p.drive_ready());
+        p.desktop_control = true;
+        assert!(!p.drive_ready(), "Drive also needs the Esc test");
+        p.esc_tested = true;
+        assert!(p.drive_ready());
+    }
+
+    #[test]
+    fn connected_start_needs_brain_and_no_failed_provider() {
+        let mut c = ConnectedChecks {
+            brain: CheckState::Checking,
+            provider: CheckState::Ok,
+            model_reply: CheckState::Warn,
+        };
+        assert!(!c.can_start());
+        c.brain = CheckState::Ok;
+        assert!(c.can_start());
+        c.provider = CheckState::Failed;
+        assert!(!c.can_start());
+        c.provider = CheckState::Warn;
+        c.model_reply = CheckState::Checking;
+        assert!(!c.can_start());
+    }
+}

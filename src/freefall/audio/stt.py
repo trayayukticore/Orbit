@@ -31,7 +31,7 @@ from typing import Protocol
 import httpx
 
 from ..config import Config, split_spec
-from ..providers._http import _safe_error_text, client
+from ..providers._http import _plain_http_error, _safe_error_text, client, plain_transport_error
 from .local_speech import LocalTranscription, is_local
 
 LOCAL_VENDOR = "whisper-local"
@@ -135,16 +135,21 @@ class OpenAITranscription:
         t0 = time.perf_counter()
         data = self.form()
         self.last_request = data
-        resp = await client(self.base_url).post(
-            f"{self.base_url}/audio/transcriptions",
-            headers={"authorization": f"Bearer {self._key}"} if self._key else {},
-            data=data,
-            files={"file": ("audio.wav", pcm_to_wav(pcm, rate), "audio/wav")},
-            timeout=httpx.Timeout(30.0),
-        )
+        try:
+            resp = await client(self.base_url).post(
+                f"{self.base_url}/audio/transcriptions",
+                headers={"authorization": f"Bearer {self._key}"} if self._key else {},
+                data=data,
+                files={"file": ("audio.wav", pcm_to_wav(pcm, rate), "audio/wav")},
+                timeout=httpx.Timeout(30.0),
+            )
+        except httpx.TransportError as exc:
+            raise RuntimeError(str(plain_transport_error(exc, self.base_url))) from exc
         self.last_ms = (time.perf_counter() - t0) * 1000
         if resp.status_code >= 400:
-            raise RuntimeError(f"STT HTTP {resp.status_code}: {_safe_error_text(resp.content, 200)}")
+            raise RuntimeError(
+                "Speech-to-text: " + _plain_http_error(resp.status_code, httpx.URL(self.base_url).host, resp.content)
+            )
         return (resp.json().get("text") or "").strip()
 
 
@@ -182,15 +187,20 @@ class GeminiTranscription:
             "generationConfig": {"temperature": 0.0, "maxOutputTokens": 256},
         }
         t0 = time.perf_counter()
-        resp = await client(self.base_url).post(
-            f"{self.base_url}/models/{self.model}:generateContent",
-            headers={"x-goog-api-key": self._key, "content-type": "application/json"},
-            json=payload,
-            timeout=httpx.Timeout(30.0),
-        )
+        try:
+            resp = await client(self.base_url).post(
+                f"{self.base_url}/models/{self.model}:generateContent",
+                headers={"x-goog-api-key": self._key, "content-type": "application/json"},
+                json=payload,
+                timeout=httpx.Timeout(30.0),
+            )
+        except httpx.TransportError as exc:
+            raise RuntimeError(str(plain_transport_error(exc, self.base_url))) from exc
         self.last_ms = (time.perf_counter() - t0) * 1000
         if resp.status_code >= 400:
-            raise RuntimeError(f"STT HTTP {resp.status_code}: {_safe_error_text(resp.content, 200)}")
+            raise RuntimeError(
+                "Speech-to-text: " + _plain_http_error(resp.status_code, httpx.URL(self.base_url).host, resp.content)
+            )
         parts = [
             part.get("text", "")
             for cand in resp.json().get("candidates", [])
@@ -325,15 +335,20 @@ class DeepSeekTranscription:
         if (seconds := pcm_seconds(pcm, rate)) > self.MAX_SECONDS:
             raise AudioTooLong("DeepSeek", seconds, self.MAX_SECONDS)
         t0 = time.perf_counter()
-        resp = await client(self.base_url).post(
-            f"{self.base_url}/v1/tools/asr",
-            headers={"authorization": f"Bearer {self._key}"},
-            files={"file": ("audio.wav", pcm_to_wav(pcm, rate), "audio/wav")},
-            timeout=httpx.Timeout(30.0),
-        )
+        try:
+            resp = await client(self.base_url).post(
+                f"{self.base_url}/v1/tools/asr",
+                headers={"authorization": f"Bearer {self._key}"},
+                files={"file": ("audio.wav", pcm_to_wav(pcm, rate), "audio/wav")},
+                timeout=httpx.Timeout(30.0),
+            )
+        except httpx.TransportError as exc:
+            raise RuntimeError(str(plain_transport_error(exc, self.base_url))) from exc
         self.last_ms = (time.perf_counter() - t0) * 1000
         if resp.status_code >= 400:
-            raise RuntimeError(f"STT HTTP {resp.status_code}: {_safe_error_text(resp.content, 200)}")
+            raise RuntimeError(
+                "Speech-to-text: " + _plain_http_error(resp.status_code, httpx.URL(self.base_url).host, resp.content)
+            )
         return (resp.json().get("text") or "").strip()
 
 

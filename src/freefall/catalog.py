@@ -27,7 +27,7 @@ from typing import Any, Callable
 
 import httpx
 
-from .config import Config
+from .config import Config, proxy_for_url
 
 CATALOG_VENDORS = ("openrouter", "vercel")
 TTL_S = 24 * 3600
@@ -142,12 +142,16 @@ def catalog_url(vendor: str, cfg: Config) -> str:
 def fetch(url: str, transport: httpx.BaseTransport | None = None) -> Any:
     """GET the public model list. Only user-agent and accept headers are sent:
     no key, no cookie (a fresh client with no cookie jar shared with anything)."""
-    # trust_env=False: no ~/.netrc credentials and no proxy auth from the environment.
+    # trust_env=False: no ~/.netrc credentials. The proxy is passed explicitly
+    # so a proxy-only network still reaches the catalog (loopback/NO_PROXY go
+    # direct); with trust_env the catalog silently ignored HTTPS_PROXY and
+    # the model picker looked like "no internet" behind a proxy.
     with httpx.Client(
         timeout=TIMEOUT,
         transport=transport,
         follow_redirects=False,
         trust_env=False,
+        proxy=proxy_for_url(url) if transport is None else None,
         headers={"user-agent": USER_AGENT, "accept": "application/json"},
     ) as c:
         resp = c.get(url)

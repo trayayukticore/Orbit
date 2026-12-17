@@ -39,8 +39,9 @@ mod imp {
     use windows::Win32::Foundation::{CloseHandle, ERROR_NOT_FOUND, HANDLE, HLOCAL, LocalFree};
     use windows::Win32::Networking::WinHttp::{
         WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE, WinHttpCloseHandle, WinHttpConnect,
-        WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReceiveResponse,
-        WinHttpSendRequest, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
+        WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable, WinHttpQueryHeaders,
+        WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetTimeouts,
+        WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
     };
     use windows::Win32::Security::Authorization::{
         ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -227,10 +228,21 @@ mod imp {
         Ok(())
     }
 
+    /// Hard ceiling for any provider HTTPS check so a dead network can
+    /// never freeze first-run (callers also run this off the UI thread).
+    pub const KEY_CHECK_TIMEOUT_MS: i32 = 8_000;
+    pub const MODEL_REPLY_TIMEOUT_MS: i32 = 30_000;
+
     pub fn check_api_key_http(provider: &str, key: &str) -> Verdict {
+        key_check::verdict(check_api_key_http_status(provider, key))
+    }
+
+    /// Real provider HTTPS key check returning the HTTP status (`None` =
+    /// offline / DNS / timeout / TLS failure). Never logs the key.
+    pub fn check_api_key_http_status(provider: &str, key: &str) -> Option<u16> {
         let k = key.trim();
         if k.is_empty() {
-            return Verdict::Unreachable;
+            return None;
         }
         let (host, path, header) = match provider {
             "OpenAI" => (
@@ -258,16 +270,46 @@ mod imp {
                 "/models",
                 format!("Authorization: Bearer {k}\r\n"),
             ),
-            _ => return Verdict::Unreachable,
+            _ => return None,
         };
-        let status = winhttp_get_status(host, path, &header);
-        key_check::verdict(status)
+        winhttp_request("GET", host, path, &header, None, KEY_CHECK_TIMEOUT_MS)
+            .map(|(status, _)| status)
     }
 
-    fn winhttp_get_status(host: &str, path: &str, headers: &str) -> Option<u16> {
+    /// Real one-shot model-reply POST (first-run Step 3). Returns
+    /// `(status, body-capped)`; `None` status = no HTTP reply at all.
+    pub fn provider_model_reply(
+        provider: &str,
+        model: &str,
+        key: &str,
+    ) -> (Option<u16>, String) {
+        let Some(req) = key_check::test_request(provider, model, key) else {
+            return (None, String::new());
+        };
+        match winhttp_request(
+            "POST",
+            req.host,
+            &req.path,
+            &req.headers,
+            Some(req.body.as_bytes()),
+            MODEL_REPLY_TIMEOUT_MS,
+        ) {
+            Some((status, body)) => (Some(status), body),
+            None => (None, String::new()),
+        }
+    }
+
+    fn winhttp_request(
+        method: &str,
+        host: &str,
+        path: &str,
+        headers: &str,
+        body: Option<&[u8]>,
+        timeout_ms: i32,
+    ) -> Option<(u16, String)> {
         let agent = HSTRING::from("Orbit/0.2");
         let host_h = HSTRING::from(host);
-        let method_h = HSTRING::from("GET");
+        let method_h = HSTRING::from(method);
         let path_h = HSTRING::from(path);
         let headers_w: Vec<u16> = headers.encode_utf16().collect();
         // SAFETY: WinHTTP handles opened and closed cleanly within this scope.
@@ -282,6 +324,8 @@ mod imp {
             if session.is_null() {
                 return None;
             }
+            // Resolve/connect/send/receive all bounded: no indefinite hangs.
+            let _ = WinHttpSetTimeouts(session, timeout_ms, timeout_ms, timeout_ms, timeout_ms);
             let conn = WinHttpConnect(session, &host_h, 443, 0);
             if conn.is_null() {
                 let _ = WinHttpCloseHandle(session);
@@ -296,37 +340,70 @@ mod imp {
                 std::ptr::null(),
                 WINHTTP_FLAG_SECURE,
             );
-            let mut status_code: u16 = 0;
-            let ok = if !req.is_null()
-                && WinHttpSendRequest(req, Some(&headers_w), None, 0, 0, 0).is_ok()
-                && WinHttpReceiveResponse(req, std::ptr::null_mut()).is_ok()
-            {
-                let mut code: u32 = 0;
-                let mut size = size_of::<u32>() as u32;
-                WinHttpQueryHeaders(
-                    req,
-                    WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                    PCWSTR::null(),
-                    Some(&mut code as *mut u32 as *mut c_void),
-                    &mut size,
-                    std::ptr::null_mut(),
-                )
-                .is_ok()
-                .then(|| {
-                    status_code = code as u16;
-                })
-                .is_some()
-            } else {
-                false
-            };
+            let mut result: Option<(u16, String)> = None;
             if !req.is_null() {
+                let (data_ptr, data_len) = match body {
+                    Some(b) => (Some(b.as_ptr() as *const c_void), b.len() as u32),
+                    None => (None, 0),
+                };
+                if WinHttpSendRequest(req, Some(&headers_w), data_ptr, data_len, data_len, 0)
+                    .is_ok()
+                    && WinHttpReceiveResponse(req, std::ptr::null_mut()).is_ok()
+                {
+                    let mut code: u32 = 0;
+                    let mut size = size_of::<u32>() as u32;
+                    if WinHttpQueryHeaders(
+                        req,
+                        WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                        PCWSTR::null(),
+                        Some(&mut code as *mut u32 as *mut c_void),
+                        &mut size,
+                        std::ptr::null_mut(),
+                    )
+                    .is_ok()
+                    {
+                        // Read at most 64 KiB: enough to classify the reply,
+                        // never an unbounded provider body.
+                        let mut buf: Vec<u8> = Vec::new();
+                        loop {
+                            if buf.len() >= 64 * 1024 {
+                                break;
+                            }
+                            let mut available: u32 = 0;
+                            if WinHttpQueryDataAvailable(req, &mut available).is_err()
+                                || available == 0
+                            {
+                                break;
+                            }
+                            let want = (available as usize).min(64 * 1024 - buf.len());
+                            let start = buf.len();
+                            buf.resize(start + want, 0);
+                            let mut read: u32 = 0;
+                            if WinHttpReadData(
+                                req,
+                                buf[start..].as_mut_ptr() as *mut c_void,
+                                want as u32,
+                                &mut read,
+                            )
+                            .is_err()
+                                || read == 0
+                            {
+                                buf.truncate(start);
+                                break;
+                            }
+                            buf.truncate(start + read as usize);
+                        }
+                        result = Some((code as u16, String::from_utf8_lossy(&buf).into_owned()));
+                    }
+                }
                 let _ = WinHttpCloseHandle(req);
             }
             let _ = WinHttpCloseHandle(conn);
             let _ = WinHttpCloseHandle(session);
-            ok.then_some(status_code)
+            result
         }
     }
+
 }
 
 #[cfg(not(windows))]
@@ -359,11 +436,21 @@ mod imp {
     ) -> freefall_ui_core::settings::key_check::Verdict {
         freefall_ui_core::settings::key_check::Verdict::Unreachable
     }
+    pub fn check_api_key_http_status(_provider: &str, _key: &str) -> Option<u16> {
+        None
+    }
+    pub fn provider_model_reply(
+        _provider: &str,
+        _model: &str,
+        _key: &str,
+    ) -> (Option<u16>, String) {
+        (None, String::new())
+    }
 }
 
 pub use imp::{
-    check_api_key_http, delete_secret, ensure_private_dir, has_secret, keys_for, masked_suffix,
-    read_secret, write_secret,
+    check_api_key_http, check_api_key_http_status, delete_secret, ensure_private_dir, has_secret,
+    keys_for, masked_suffix, provider_model_reply, read_secret, write_secret,
 };
 
 #[cfg(all(test, windows))]

@@ -98,6 +98,7 @@ class VercelProvider(OpenAICompatibleProvider):
             raise ProviderError("no base URL for vercel")
         self.timing = StreamTiming()
         calls: dict[int, dict[str, str]] = {}  # index -> {"name", "arguments"}
+        yielded = False
         async for ev in sse_json(
             f"{self.base_url}/chat/completions",
             headers=self.headers(),
@@ -113,6 +114,7 @@ class VercelProvider(OpenAICompatibleProvider):
                 delta = choice.get("delta") or {}
                 text = delta.get("content")
                 if text:
+                    yielded = True
                     self.timing.mark_token()
                     yield text
                 for tc in delta.get("tool_calls") or []:
@@ -126,8 +128,14 @@ class VercelProvider(OpenAICompatibleProvider):
                 self.timing.output_tokens = usage.get("completion_tokens")
         for _, call in sorted(calls.items()):
             if call["name"]:
+                yielded = True
                 self.timing.mark_token()
                 yield "\n" + tool_call_line(call["name"], call["arguments"], tools) + "\n"
+        if not yielded:
+            raise ProviderError(
+                f"vercel model {self.model}: it returned no text. Pick another model in Settings > Models.",
+                code="empty_reply",
+            )
         self.timing.mark_done()
 
 

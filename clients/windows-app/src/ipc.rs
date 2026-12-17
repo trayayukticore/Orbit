@@ -48,6 +48,16 @@ pub enum PageAction {
     TestCapture,
     RunOnboardingPractice,
     OnboardingAction { action: String },
+    /// Step 2 "Test connection": real provider HTTPS check. Empty key means
+    /// "use the saved key for this provider".
+    TestConnection { provider: String, model: String, key: String },
+    /// Step 2 "Save & start brain": persist provider+model (+key if typed),
+    /// switch to that provider and start the brain immediately.
+    SaveApiSetup { provider: String, model: String, key: String },
+    /// Step 1 consent ticks: Share (disclosure) + desktop control (Drive).
+    SetShareConsent { share: bool, desktop_control: bool },
+    /// Step 1 "Check again": re-run mic + capture live checks.
+    RecheckPermissions,
     ReplayTask { title: String },
     CopyHistory { id: String },
     DeleteHistory { id: String },
@@ -164,11 +174,26 @@ pub fn parse_message(raw_json: &str) -> Result<PageAction, String> {
         "run_onboarding_practice" => Ok(PageAction::RunOnboardingPractice),
         "onboarding_action" => {
             let action = req_str(d, "action", 16)?;
-            if !matches!(action.as_str(), "back" | "skip" | "primary") {
+            if !matches!(action.as_str(), "back" | "skip" | "primary" | "next" | "start") {
                 return Err("ipc: invalid onboarding action".into());
             }
             Ok(PageAction::OnboardingAction { action })
         }
+        "test_connection" => Ok(PageAction::TestConnection {
+            provider: req_str(d, "provider", 48)?,
+            model: req_str(d, "model", 128)?,
+            key: d.get("key").and_then(Value::as_str).unwrap_or("").chars().take(4096).collect(),
+        }),
+        "save_api_setup" => Ok(PageAction::SaveApiSetup {
+            provider: req_str(d, "provider", 48)?,
+            model: req_str(d, "model", 128)?,
+            key: d.get("key").and_then(Value::as_str).unwrap_or("").chars().take(4096).collect(),
+        }),
+        "set_share_consent" => Ok(PageAction::SetShareConsent {
+            share: d.get("share").and_then(Value::as_bool).ok_or("ipc: set_share_consent.share must be boolean")?,
+            desktop_control: d.get("desktop_control").and_then(Value::as_bool).unwrap_or(false),
+        }),
+        "recheck_permissions" => Ok(PageAction::RecheckPermissions),
         "replay_task" => {
             let title = req_str(d, "title", MAX_TEXT_LEN)?;
             Ok(PageAction::ReplayTask { title })
@@ -244,5 +269,19 @@ mod tests {
                 .is_err()
         );
         assert_eq!(mask_key_suffix("sk-proj-abcd1234"), "••••1234");
+        assert_eq!(
+            parse_message(r#"{"v":1,"type":"test_connection","id":"2","data":{"provider":"OpenRouter","model":"nvidia/nemotron-3.5-super-vl:free","key":""}}"#).unwrap(),
+            PageAction::TestConnection {
+                provider: "OpenRouter".into(),
+                model: "nvidia/nemotron-3.5-super-vl:free".into(),
+                key: String::new(),
+            }
+        );
+        assert_eq!(
+            parse_message(r#"{"v":1,"type":"set_share_consent","id":"3","data":{"share":true,"desktop_control":true}}"#).unwrap(),
+            PageAction::SetShareConsent { share: true, desktop_control: true }
+        );
+        assert!(parse_message(r#"{"v":1,"type":"onboarding_action","id":"4","data":{"action":"start"}}"#).is_ok());
+        assert!(parse_message(r#"{"v":1,"type":"onboarding_action","id":"5","data":{"action":"finish-now"}}"#).is_err());
     }
 }

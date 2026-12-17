@@ -39,10 +39,14 @@ class ProviderError(RuntimeError):
     configured keys and token shapes (`freefall.redact`) as a backstop;
     adapters should still never put a key in it."""
 
-    def __init__(self, *args: object) -> None:
+    def __init__(self, *args: object, code: str | None = None, status: int | None = None) -> None:
         from ..redact import redact
 
         super().__init__(*(redact(a) if isinstance(a, str) else a for a in args))
+        # Machine-readable class for the connection test (connection.py):
+        # no_internet, bad_key, no_credits, rate_limited, empty_reply, ...
+        self.code = code
+        self.status = status
 
 
 @dataclass

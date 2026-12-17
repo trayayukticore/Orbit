@@ -72,6 +72,15 @@ mod imp {
             transparent: bool,
             on_message: impl Fn(String) + 'static,
         ) -> Result<Self, String> {
+            // Fail visibly, not as a silently missing window: without the
+            // Evergreen runtime there is no UI at all, and the caller shows
+            // this message in a native message box.
+            if runtime_version().is_none() {
+                return Err(
+                    "Microsoft Edge WebView2 Runtime is not installed, so Orbit cannot show its window. Install it from https://developer.microsoft.com/microsoft-edge/webview2/ (Evergreen Standalone Installer), then open Orbit again."
+                        .to_string(),
+                );
+            }
             let user_data = secrets::local_app_dir().join("webview2");
             let _ = secrets::ensure_private_dir(&user_data);
             let env = create_environment(&user_data)?;

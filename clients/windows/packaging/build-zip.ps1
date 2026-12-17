@@ -9,12 +9,12 @@
   folder instead of building an MSI. Used by .github/workflows/release.yml.
 
 .EXAMPLE
-  pwsh clients/windows/packaging/build-zip.ps1 -PythonUrl <archive URL> -PythonSha256 <hex> -Version 0.2.1
+  pwsh clients/windows/packaging/build-zip.ps1 -PythonUrl <archive URL> -PythonSha256 <hex> -Version 0.2.2
 #>
 param(
   [Parameter(Mandatory = $true)] [string] $PythonUrl,
   [Parameter(Mandatory = $true)] [ValidatePattern('^[0-9a-fA-F]{64}$')] [string] $PythonSha256,
-  [string] $Version = "0.2.1"
+  [string] $Version = "0.2.2"
 )
 
 $ErrorActionPreference = "Stop"

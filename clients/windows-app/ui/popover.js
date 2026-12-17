@@ -34,11 +34,13 @@
     if (s.solid) document.body.classList.add("solid");
     else document.body.classList.remove("solid");
 
-    ui.byId("status-dot").style.background = colorForStatus(s.connection, s.buddy_state);
+    const dot = ui.byId("status-dot");
+    dot.style.background = colorForStatus(s.connection, s.buddy_state);
+    dot.classList.toggle("pulse", s.brain_status === "starting" || s.connection === "connecting");
     ui.byId("status-text").textContent = s.status_label || "Ready";
 
     const brainProb = ui.byId("brain-problem");
-    if (s.brain_note && s.connection !== "connected") {
+    if (s.brain_note) {
       brainProb.classList.remove("hidden");
       ui.byId("brain-note").textContent = s.brain_note;
       ui.byId("btn-retry").classList.toggle("hidden", s.connection !== "unreachable");

@@ -64,6 +64,13 @@ def stt_failure_reason(exc: BaseException) -> str:
     if isinstance(exc, httpx.TransportError):
         return "network error"
     text = str(exc)
+    # Plain transport messages from audio/stt.py (plain_transport_error).
+    if "Nothing is answering" in text:
+        return "no server answered"
+    if "timed out" in text or "took too long" in text:
+        return "timed out"
+    if "Cannot reach" in text or "through the proxy" in text or "secure connection" in text:
+        return "network error"
     if m := re.search(r"\bHTTP (\d{3})\b", text):
         return f"HTTP {m.group(1)}"
     if "no API key" in text:

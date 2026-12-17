@@ -66,9 +66,13 @@ mod win_app {
     };
     use freefall_ui_core::buddy::BuddyState;
     use freefall_ui_core::disclosure::{self, CaptureMode, Consent};
-    use freefall_ui_core::onboarding::{OnboardingFacts, OnboardingFlow, OnboardingStep};
+    use freefall_ui_core::onboarding::{
+        CheckState, ConnectedChecks, FirstRunStep, OnboardingFacts, OnboardingFlow,
+        PermissionChecks,
+    };
     use freefall_ui_core::settings::{
-        AppMode, SpeechEngineKind, brain_launch, chatgpt_plan, memory::MemoryContents, model_choice,
+        AppMode, SpeechEngineKind, brain_launch, chatgpt_plan, memory::MemoryContents,
+        model_choice,
         task_book::{self, StepStatus, TaskRecord, TaskStep, TaskUpdate},
     };
     use freefall_windows::win::capture::WinCaptureStream;
@@ -100,7 +104,7 @@ mod win_app {
     use crate::audio::render::AudioRenderThread;
     use crate::audio::tts::{TtsEngine, list_voices};
     use crate::autostart;
-    use crate::brain::{BrainLaunchConfig, BrainStatus, BrainSupervisor};
+    use crate::brain::{BrainLaunchConfig, BrainStatus, BrainSupervisor, ProviderCheck};
     use crate::draw_controller::{DrawController, DrawOutcome};
     use crate::hotkeys::{
         ELEVATED_FOREGROUND_MESSAGE, HotkeyController, HotkeyEvent, LivenessAction,
@@ -266,6 +270,27 @@ mod win_app {
         Unreachable,
     }
 
+    /// Results of off-UI-thread work (brain start, key test, model reply),
+    /// drained on the 20 ms maintenance tick so the window never freezes.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum CheckPurpose {
+        ApiTest,
+        Connected,
+        SavedKey,
+    }
+
+    enum AsyncResult {
+        BrainReady {
+            generation: u64,
+            supervisor: BrainSupervisor,
+            status: BrainStatus,
+        },
+        ProviderCheck {
+            check: ProviderCheck,
+            purpose: CheckPurpose,
+        },
+    }
+
     struct AppController {
         main_hwnd: HWND,
         settings: Settings,
@@ -294,10 +319,32 @@ mod win_app {
         answer: Option<String>,
         answer_note: Option<String>,
         pending_confirm: Option<(String, String, u8)>,
+        #[allow(dead_code)] // legacy 5-step resume state; first-run uses FirstRunStep
         onboarding_flow: OnboardingFlow,
         esc_tested_in_onboarding: bool,
         capture_check_note: Option<String>,
         practice_note: Option<String>,
+        // First-run (3-step) state.
+        first_run_step: FirstRunStep,
+        perm_checks: PermissionChecks,
+        mic_note: Option<String>,
+        capture_state: CheckState,
+        onboarding_mic: Option<MicCaptureHandle>,
+        onboarding_mic_deadline: Option<std::time::Instant>,
+        onboarding_mic_got_audio: bool,
+        api_checking: bool,
+        api_note: Option<String>,
+        api_ok: bool,
+        connected_checks: ConnectedChecks,
+        connected_provider_note: Option<String>,
+        connected_model_note: Option<String>,
+        connected_started: bool,
+        async_tx: Sender<AsyncResult>,
+        async_rx: Receiver<AsyncResult>,
+        brain_starting: bool,
+        brain_restart_pending: bool,
+        brain_gen: u64,
+        window_error_shown: bool,
         hotkeys: Option<HotkeyController>,
         esc_window_last_t: Option<f64>,
         secure_desktop_active: bool,
@@ -375,6 +422,16 @@ mod win_app {
                 settings.let_model_see_freefall,
             ));
 
+            let first_run_step =
+                FirstRunStep::from_resume_key(settings.onboarding_resume_step.as_deref());
+            let perm_checks = PermissionChecks {
+                mic: CheckState::Pending,
+                capture: CheckState::Pending,
+                share_consent: resume_facts.consent_covered,
+                desktop_control: settings.drive_consent,
+                esc_tested: false,
+            };
+            let (async_tx, async_rx) = mpsc::channel();
             let audio_render = AudioRenderThread::start();
             let tts = TtsEngine::start(audio_render.handle.clone());
             let mut draw_ctrl = DrawController::new();
@@ -414,6 +471,26 @@ mod win_app {
                 esc_tested_in_onboarding: false,
                 capture_check_note: None,
                 practice_note: None,
+                first_run_step,
+                perm_checks,
+                mic_note: None,
+                capture_state: CheckState::Pending,
+                onboarding_mic: None,
+                onboarding_mic_deadline: None,
+                onboarding_mic_got_audio: false,
+                api_checking: false,
+                api_note: None,
+                api_ok: false,
+                connected_checks: ConnectedChecks::default(),
+                connected_provider_note: None,
+                connected_model_note: None,
+                connected_started: false,
+                async_tx,
+                async_rx,
+                brain_starting: false,
+                brain_restart_pending: false,
+                brain_gen: 0,
+                window_error_shown: false,
                 hotkeys,
                 esc_window_last_t: None,
                 secure_desktop_active: false,
@@ -502,7 +579,7 @@ mod win_app {
                 ) {
                     Ok(win) => self.popover_win = Some(win),
                     Err(e) => {
-                        self.brain_note = Some(e);
+                        self.show_window_error(e);
                         return;
                     }
                 }
@@ -534,21 +611,132 @@ mod win_app {
                 ChromeKind::History => &mut self.history_win,
                 ChromeKind::Share => &mut self.share_win,
             };
-            if slot.is_none()
-                && let Ok(w) = ChromeWindow::create(
+            if slot.is_none() {
+                match ChromeWindow::create(
                     kind,
                     self.main_hwnd,
                     true,
                     self.settings.let_model_see_freefall,
                     self.actions_tx.clone(),
-                )
-            {
-                *slot = Some(w);
+                ) {
+                    Ok(w) => *slot = Some(w),
+                    Err(e) => {
+                        // Never fail silently (e.g. WebView2 runtime missing
+                        // used to mean: tray icon, no window, no explanation).
+                        self.show_window_error(e);
+                        return;
+                    }
+                }
             }
             if let Some(w) = slot.as_ref() {
-                w.show_centered();
+                if kind == ChromeKind::Onboarding && !self.settings.onboarded {
+                    w.show_full();
+                } else {
+                    w.show_centered();
+                }
+            }
+            if kind == ChromeKind::Onboarding && self.first_run_step == FirstRunStep::Permissions {
+                self.start_permission_checks();
             }
             self.push_all_views();
+        }
+
+        /// Native message box for failures that prevent any window showing.
+        fn show_window_error(&mut self, msg: String) {
+            self.brain_note = Some(msg.clone());
+            if self.window_error_shown {
+                return;
+            }
+            self.window_error_shown = true;
+            let text = wide_z(&msg);
+            let title = wide_z("Orbit");
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::MessageBoxW(
+                    Some(self.main_hwnd),
+                    PCWSTR(text.as_ptr()),
+                    PCWSTR(title.as_ptr()),
+                    windows::Win32::UI::WindowsAndMessaging::MB_OK
+                        | windows::Win32::UI::WindowsAndMessaging::MB_ICONERROR,
+                );
+            }
+        }
+
+        /// Step 1 live checks: mic consent (registry) + a real short mic
+        /// capture probe, and a real local screen-capture grab. Results land
+        /// in perm_checks / notes and are pushed to the onboarding window.
+        fn start_permission_checks(&mut self) {
+            // --- Microphone ---
+            self.perm_checks.mic = CheckState::Checking;
+            self.mic_note = Some("Checking your microphone…".into());
+            match mic_consent_state() {
+                MicConsent::Denied => {
+                    self.perm_checks.mic = CheckState::Failed;
+                    self.mic_note = Some(
+                        "Windows is blocking the microphone for desktop apps. Open Microphone settings, turn on microphone access, then press Check again. Typed tasks work without it."
+                            .into(),
+                    );
+                }
+                MicConsent::Allowed | MicConsent::Unknown => {
+                    if list_capture_devices().is_empty() {
+                        self.perm_checks.mic = CheckState::Warn;
+                        self.mic_note = Some(
+                            "No microphone found. Typed tasks work without it; plug one in and press Check again for voice."
+                                .into(),
+                        );
+                    } else if self.onboarding_mic.is_none() {
+                        match MicCaptureHandle::start(self.settings.mic_device_id.clone()) {
+                            Ok(h) => {
+                                self.onboarding_mic = Some(h);
+                                self.onboarding_mic_got_audio = false;
+                                self.onboarding_mic_deadline = Some(
+                                    std::time::Instant::now()
+                                        + std::time::Duration::from_millis(2500),
+                                );
+                            }
+                            Err(e) => {
+                                self.perm_checks.mic = CheckState::Failed;
+                                self.mic_note = Some(format!(
+                                    "Microphone could not be opened: {e}. Check Microphone settings, then press Check again."
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            // --- Screen capture (local only, nothing sent) ---
+            self.run_capture_check();
+            self.push_onboarding_state();
+        }
+
+        fn run_capture_check(&mut self) {
+            self.capture_state = CheckState::Checking;
+            let disp = freefall_windows::win::capture::display_under_cursor();
+            let result = freefall_windows::win::capture::WinCapture::new(None).and_then(|mut c| {
+                let b = c.display_bounds(disp).ok_or("no display bounds")?;
+                let plan = freefall_client_core::privacy::plan_capture(
+                    &CaptureScope::FullScreen { display: disp },
+                    b,
+                    &[],
+                )
+                .map_err(|e| format!("{e:?}"))?;
+                freefall_client_core::backend::Capture::grab(&mut c, disp, &plan)
+            });
+            match result {
+                Ok(f) => {
+                    self.capture_state = CheckState::Ok;
+                    self.capture_check_note = Some(format!(
+                        "Screen capture works ({}x{} frame grabbed locally, nothing sent). Windows shows a yellow border around the shared screen while Orbit works; there is no extra Windows prompt to approve.",
+                        f.width, f.height
+                    ));
+                }
+                Err(e) => {
+                    self.capture_state = CheckState::Failed;
+                    self.capture_check_note = Some(format!(
+                        "Screen capture failed: {e}. Orbit cannot see your screen until this works; typed answers still work. Press Check again to retry."
+                    ));
+                }
+            }
+            self.perm_checks.capture = self.capture_state;
         }
 
         fn push_all_views(&self) {
@@ -648,7 +836,7 @@ mod win_app {
 
             let status_label = match self.conn {
                 ConnState::Off => "Not connected",
-                ConnState::Connecting => "Connecting",
+                ConnState::Connecting => "Starting brain…",
                 ConnState::Unreachable => "Not reachable",
                 ConnState::Connected => {
                     let w = self.buddy_state.word();
@@ -667,6 +855,12 @@ mod win_app {
                 "buddy_state": format!("{:?}", self.buddy_state).to_ascii_lowercase(),
                 "status_label": status_label,
                 "brain_note": self.brain_note,
+                "brain_status": match self.conn {
+                    ConnState::Connected => "connected",
+                    ConnState::Connecting => "starting",
+                    ConnState::Unreachable => "error",
+                    ConnState::Off => "off",
+                },
                 "sending_text": sending_text,
                 "model_offer": offer,
                 "talk_shortcut": self.settings.shortcuts.talk.display(),
@@ -770,44 +964,91 @@ mod win_app {
                 self.settings.voice_local,
                 self.settings.memory_enabled,
             );
-            let facts = OnboardingFacts {
-                consent_covered: self.consent().covers(&rec),
-                permissions_granted: self.esc_tested_in_onboarding,
-            };
+            let key_saved = p.key_account.is_some_and(secrets::has_secret);
             let key_note = p
                 .key_account
                 .map(|a| {
                     if let Some(m) = secrets::masked_suffix(a) {
-                        format!("Saved in Credential Manager ({m})")
+                        format!("Saved in Credential Manager ({m}). Paste a new key to replace it.")
                     } else {
                         p.key_hint.to_string()
                     }
                 })
                 .unwrap_or_else(|| p.key_hint.to_string());
-
             let providers: Vec<Value> = brain_launch::PROVIDERS
                 .iter()
-                .map(|p| json!({ "name": p.name, "hidden": false }))
+                .map(|p| json!({ "name": p.name, "hidden": false, "needs_key": p.key_account.is_some(), "default_model": p.default_model }))
                 .collect();
-
+            let brain_state = if self.conn == ConnState::Connected {
+                CheckState::Ok
+            } else if self.brain_starting || self.conn == ConnState::Connecting {
+                CheckState::Checking
+            } else if self.conn == ConnState::Unreachable {
+                CheckState::Failed
+            } else {
+                self.connected_checks.brain
+            };
+            let brain_note = match brain_state {
+                CheckState::Ok => "Brain is running and connected.".to_string(),
+                CheckState::Checking => "Starting the brain…".to_string(),
+                CheckState::Failed => self
+                    .brain_note
+                    .clone()
+                    .unwrap_or_else(|| "The brain did not start.".into()),
+                _ => "Brain has not started yet.".to_string(),
+            };
+            let mut connected = self.connected_checks;
+            connected.brain = brain_state;
+            // Step 2 Continue: key saved (or no-key provider). Testing first
+            // is encouraged in copy but a saved key may proceed to Step 3,
+            // where provider + model reply are checked for real.
+            let api_ready = p.key_account.is_none() || key_saved;
+            let can_primary = match self.first_run_step {
+                FirstRunStep::Permissions => {
+                    self.perm_checks.can_continue()
+                        && (self.settings.capture_mode == CaptureMode::Screen
+                            || !self.settings.private_app.is_empty())
+                }
+                FirstRunStep::Api => api_ready && !self.api_checking,
+                FirstRunStep::Connected => connected.can_start(),
+            };
             let payload = json!({
-                "step": self.onboarding_flow.step.key(),
-                "can_back": self.onboarding_flow.step != OnboardingStep::Agent,
-                "can_skip": self.onboarding_flow.can_skip(),
-                "can_primary": self.onboarding_flow.step != OnboardingStep::Share || self.settings.capture_mode == CaptureMode::Screen || !self.settings.private_app.is_empty(),
+                "step": self.first_run_step.key(),
+                "step_number": self.first_run_step.number(),
+                "can_back": self.first_run_step.back().is_some(),
+                "can_primary": can_primary,
+                "can_start_anyway": self.first_run_step == FirstRunStep::Connected
+                    && brain_state == CheckState::Ok,
                 "provider": self.settings.provider,
+                "model": self.settings.model,
                 "providers": providers,
+                "needs_key": p.key_account.is_some(),
+                "key_saved": key_saved,
                 "key_note": key_note,
+                "api_checking": self.api_checking,
+                "api_note": self.api_note,
+                "api_ok": self.api_ok,
                 "disclosure_text": disc,
                 "capture_mode": self.settings.capture_mode,
                 "private_app": self.settings.private_app,
                 "running_apps": running_app_names(),
-                "esc_tested": self.esc_tested_in_onboarding,
+                "mic_state": self.perm_checks.mic.wire(),
+                "mic_note": self.mic_note,
+                "capture_state": self.capture_state.wire(),
                 "capture_check_note": self.capture_check_note,
+                "share_consent": self.perm_checks.share_consent,
+                "desktop_control": self.perm_checks.desktop_control,
+                "esc_tested": self.esc_tested_in_onboarding,
+                "drive_ready": self.perm_checks.drive_ready(),
+                "connected": {
+                    "brain": brain_state.wire(),
+                    "brain_note": brain_note,
+                    "provider": connected.provider.wire(),
+                    "provider_note": self.connected_provider_note,
+                    "model_reply": connected.model_reply.wire(),
+                    "model_note": self.connected_model_note,
+                },
                 "talk_shortcut": self.settings.shortcuts.talk.display(),
-                "voice_on": self.settings.voice_on,
-                "practice_note": self.practice_note,
-                "facts_consent": facts.consent_covered,
             });
             win.send_json(&encode_host_message("onboarding_data", &payload));
         }
@@ -877,17 +1118,22 @@ mod win_app {
             win.send_json(&encode_host_message("state", &payload));
         }
 
+        /// Starts the brain OFF the UI thread (it can take seconds) with a
+        /// visible Starting state; completion arrives via AsyncResult on the
+        /// maintenance tick, then `connect_session` opens the WS session.
         fn ensure_session_connected(&mut self) {
             if !self.disclosure_accepted() {
                 self.open_chrome_window(ChromeKind::Share, None);
                 return;
             }
-            if self.session.is_some() {
+            if self.session.is_some() || self.brain_starting {
                 return;
             }
             self.conn = ConnState::Connecting;
-            self.brain_note = Some("Starting local brain…".into());
+            self.brain_starting = true;
+            self.brain_note = Some("Starting brain…".into());
             self.push_popover_state();
+            self.push_onboarding_state();
 
             let cfg = BrainLaunchConfig {
                 url: self.settings.brain_url.clone(),
@@ -898,7 +1144,50 @@ mod win_app {
                 voice_language: self.settings.voice_language.clone(),
                 speech_model: self.settings.speech_model.clone(),
             };
-            match self.brain.ensure_ready(&cfg, self.settings.auto_start_brain) {
+            let auto_start = self.settings.auto_start_brain;
+            self.brain_gen += 1;
+            let generation = self.brain_gen;
+            let mut supervisor = std::mem::replace(&mut self.brain, BrainSupervisor::new());
+            let tx = self.async_tx.clone();
+            let spawned = std::thread::Builder::new()
+                .name("orbit-brain-start".into())
+                .spawn(move || {
+                    let status = supervisor.ensure_ready(&cfg, auto_start);
+                    let _ = tx.send(AsyncResult::BrainReady {
+                        generation,
+                        supervisor,
+                        status,
+                    });
+                });
+            if spawned.is_err() {
+                self.brain_starting = false;
+                self.conn = ConnState::Unreachable;
+                self.brain_note = Some("Could not start the brain thread. Press Retry.".into());
+                self.push_popover_state();
+                self.push_onboarding_state();
+            }
+        }
+
+        fn on_brain_ready(&mut self, generation: u64, supervisor: BrainSupervisor, status: BrainStatus) {
+            if generation != self.brain_gen {
+                // A restart superseded this start; kill its child rather
+                // than adopting a brain launched with stale settings, then
+                // run the queued restart with current settings. (Starting
+                // the replacement before this one died could adopt the
+                // stale brain and then have it killed under us.)
+                let mut stale = supervisor;
+                stale.stop();
+                self.brain_starting = false;
+                if self.brain_restart_pending {
+                    self.brain_restart_pending = false;
+                    self.conn = ConnState::Off;
+                    self.ensure_session_connected();
+                }
+                return;
+            }
+            self.brain = supervisor;
+            self.brain_starting = false;
+            match status {
                 BrainStatus::Ready { external } => {
                     self.brain_note = external.then(|| {
                         let key_saved = brain_launch::provider(&self.settings.provider)
@@ -910,16 +1199,27 @@ mod win_app {
                             key_saved,
                         )
                     });
+                    self.connect_session();
                 }
                 BrainStatus::Failed(reason) => {
                     self.conn = ConnState::Unreachable;
                     self.brain_note = Some(brain_launch::redact(&reason, &[]));
                     self.push_popover_state();
-                    return;
+                    self.push_onboarding_state();
                 }
-                _ => {}
+                _ => {
+                    self.conn = ConnState::Unreachable;
+                    self.brain_note = Some("The brain did not start. Press Retry.".into());
+                    self.push_popover_state();
+                    self.push_onboarding_state();
+                }
             }
+        }
 
+        fn connect_session(&mut self) {
+            if self.session.is_some() {
+                return;
+            }
             let eff_mode = match self.effective_mode() {
                 AppMode::DryRun => Mode::DryRun,
                 AppMode::Background => Mode::Background,
@@ -982,6 +1282,10 @@ mod win_app {
                 tx: self.ui_events_tx.clone(),
                 main_hwnd: self.main_hwnd,
             };
+            let err_sink = ChannelSink {
+                tx: self.ui_events_tx.clone(),
+                main_hwnd: self.main_hwnd,
+            };
 
             let join = std::thread::Builder::new()
                 .name("freefall-session".into())
@@ -1000,6 +1304,7 @@ mod win_app {
                         fake,
                         user_queue,
                         sink,
+                        err_sink,
                         cmd_rx,
                     );
                 })
@@ -1037,10 +1342,28 @@ mod win_app {
                     self.push_popover_state();
                 }
                 PageAction::RetryConnect => {
+                    if self.brain_starting {
+                        return;
+                    }
                     if let Some(mut s) = self.session.take() {
                         s.close();
                     }
-                    self.ensure_session_connected();
+                    // Respawn our own brain from scratch on Retry so a hung
+                    // or stale child cannot keep the app Unreachable. An
+                    // external brain (not managed) is left alone; the
+                    // stale-provider guard judges it on connect.
+                    if self.brain.is_managing_child() {
+                        self.brain.stop();
+                    }
+                    self.conn = ConnState::Off;
+                    if self.first_run_step == FirstRunStep::Connected
+                        && !self.settings.onboarded
+                    {
+                        self.start_connected_checks();
+                    } else {
+                        self.ensure_session_connected();
+                    }
+                    self.push_all_views();
                 }
                 PageAction::AcceptModelOffer => {
                     if let Some(o) = model_choice::offer(
@@ -1155,7 +1478,15 @@ mod win_app {
                         if let Err(e) = secrets::write_secret(acct, &key) {
                             self.brain_note = Some(e);
                         } else {
-                            let _ = secrets::check_api_key_http(&provider, &key);
+                            // Real HTTPS check, but off the UI thread with a
+                            // hard timeout (was: synchronous, unbounded).
+                            let model = self.settings.model.clone();
+                            self.spawn_provider_check(
+                                provider.clone(),
+                                model,
+                                Some(key.clone()),
+                                CheckPurpose::SavedKey,
+                            );
                             if let Some(next_p) = model_choice::provider_after_saving_key(
                                 &self.settings.provider,
                                 acct,
@@ -1200,21 +1531,7 @@ mod win_app {
                     }
                 }
                 PageAction::TestCapture => {
-                    let disp = freefall_windows::win::capture::display_under_cursor();
-                    let note = match freefall_windows::win::capture::WinCapture::new(None).and_then(|mut c| {
-                        let b = c.display_bounds(disp).ok_or("no bounds")?;
-                        let plan = freefall_client_core::privacy::plan_capture(
-                            &CaptureScope::FullScreen { display: disp },
-                            b,
-                            &[],
-                        )
-                        .map_err(|e| format!("{e:?}"))?;
-                        freefall_client_core::backend::Capture::grab(&mut c, disp, &plan)
-                    }) {
-                        Ok(f) => format!("Captured {}x{} local frame ({} B).", f.width, f.height, f.jpeg.len()),
-                        Err(e) => format!("Capture failed: {e}"),
-                    };
-                    self.capture_check_note = Some(note);
+                    self.run_capture_check();
                     self.push_onboarding_state();
                 }
                 PageAction::RunOnboardingPractice => {
@@ -1225,57 +1542,62 @@ mod win_app {
                     self.push_onboarding_state();
                 }
                 PageAction::OnboardingAction { action } => {
-                    let rec = self.recipients_now();
-                    let facts = OnboardingFacts {
-                        consent_covered: self.consent().covers(&rec),
-                        permissions_granted: self.esc_tested_in_onboarding,
-                    };
                     match action.as_str() {
                         "back" => {
-                            let _ = self.onboarding_flow.back();
-                        }
-                        "skip" => {
-                            let _ = self.onboarding_flow.skip(facts);
-                        }
-                        "primary" => {
-                            if self.onboarding_flow.step == OnboardingStep::Share {
-                                let mut c = self.consent();
-                                c.accept(&rec);
-                                self.settings.disclosure_recipients = c
-                                    .accepted
-                                    .map(|s| s.into_iter().collect())
-                                    .unwrap_or_default();
-                            }
-                            // Recompute facts after accepting consent: the
-                            // pre-accept snapshot has consent_covered=false,
-                            // which made the Share step silently require a
-                            // second click to advance.
-                            let facts = OnboardingFacts {
-                                consent_covered: self.consent().covers(&rec),
-                                permissions_granted: self.esc_tested_in_onboarding,
-                            };
-                            let _ = self.onboarding_flow.next(facts);
-                            if self.onboarding_flow.finished {
-                                self.settings.onboarded = true;
-                                self.settings.onboarding_resume_step = None;
-                                if let Some(w) = self.onboarding_win.as_ref() {
-                                    w.hide();
-                                }
-                                // Start the brain + show the popover so a
-                                // finished onboarding lands on a live app,
-                                // not a hidden window and a dead backend.
-                                let _ = save_settings(&self.settings);
-                                self.open_popover();
-                                self.ensure_session_connected();
-                            } else {
+                            if let Some(prev) = self.first_run_step.back() {
+                                self.first_run_step = prev;
                                 self.settings.onboarding_resume_step =
-                                    Some(self.onboarding_flow.step.key().to_string());
+                                    Some(prev.key().to_string());
+                                let _ = save_settings(&self.settings);
+                                if prev == FirstRunStep::Permissions {
+                                    self.start_permission_checks();
+                                }
                             }
-                            let _ = save_settings(&self.settings);
                         }
+                        "primary" | "next" => self.first_run_advance(),
+                        "start" => self.first_run_finish(true),
                         _ => {}
                     }
                     self.push_all_views();
+                }
+                PageAction::SetShareConsent {
+                    share,
+                    desktop_control,
+                } => {
+                    self.perm_checks.share_consent = share;
+                    self.perm_checks.desktop_control = desktop_control;
+                    if share {
+                        let rec = self.recipients_now();
+                        let mut c = self.consent();
+                        c.accept(&rec);
+                        self.settings.disclosure_recipients = c
+                            .accepted
+                            .map(|set| set.into_iter().collect())
+                            .unwrap_or_default();
+                    } else {
+                        self.settings.disclosure_recipients.clear();
+                    }
+                    self.settings.drive_consent = desktop_control;
+                    let _ = save_settings(&self.settings);
+                    self.push_onboarding_state();
+                }
+                PageAction::RecheckPermissions => {
+                    self.start_permission_checks();
+                    self.push_onboarding_state();
+                }
+                PageAction::TestConnection {
+                    provider,
+                    model,
+                    key,
+                } => {
+                    self.test_connection(provider, model, key);
+                }
+                PageAction::SaveApiSetup {
+                    provider,
+                    model,
+                    key,
+                } => {
+                    self.save_api_setup(provider, model, key);
                 }
                 PageAction::ReplayTask { title } => {
                     self.settings.mode = AppMode::DryRun;
@@ -1545,7 +1867,302 @@ mod win_app {
             }
         }
 
+        /// Brain-side connection test (`freefall doctor --check-provider
+        /// --json`) off the UI thread, 40 s hard timeout, same env as brain.
+        fn spawn_provider_check(
+            &mut self,
+            provider: String,
+            model: String,
+            typed_key: Option<String>,
+            purpose: CheckPurpose,
+        ) {
+            let live = self.settings.live_provider.clone();
+            let tx = self.async_tx.clone();
+            std::thread::spawn(move || {
+                let check = crate::brain::run_provider_check(
+                    &provider,
+                    &model,
+                    &live,
+                    typed_key.as_deref(),
+                    std::time::Duration::from_secs(40),
+                );
+                let _ = tx.send(AsyncResult::ProviderCheck { check, purpose });
+            });
+        }
+
+        /// Step 2 "Test connection": real provider HTTPS check off-thread.
+        fn test_connection(&mut self, provider: String, model: String, key: String) {
+            let info = brain_launch::provider(&provider);
+            // Keep settings in step with what is on screen.
+            self.settings.provider = info.name.to_string();
+            if !model.trim().is_empty() {
+                self.settings.model = model.trim().to_string();
+            }
+            let _ = save_settings(&self.settings);
+            // Keyless providers (Demo/Local/ChatGPT) also go through the
+            // doctor test: it knows how to judge each of them for real.
+            let effective_key = if !key.trim().is_empty() {
+                Some(key.trim().to_string())
+            } else {
+                None // doctor reads the saved key from the brain env
+            };
+            if info.key_account.is_some()
+                && effective_key.is_none()
+                && !info.key_account.is_some_and(secrets::has_secret)
+            {
+                self.api_ok = false;
+                self.api_note = Some(format!(
+                    "Paste your {} key first, then press Test connection.",
+                    info.name
+                ));
+                self.push_onboarding_state();
+                return;
+            }
+            self.api_checking = true;
+            self.api_note = Some(format!("Testing connection to {}…", info.name));
+            self.push_onboarding_state();
+            let model = self.settings.model.clone();
+            self.spawn_provider_check(
+                info.name.to_string(),
+                model,
+                effective_key,
+                CheckPurpose::ApiTest,
+            );
+        }
+
+        /// Step 2 "Save & start brain": save key, switch provider+model,
+        /// start the brain immediately (visible Starting -> Connected).
+        fn save_api_setup(&mut self, provider: String, model: String, key: String) {
+            let info = brain_launch::provider(&provider);
+            self.settings.provider = info.name.to_string();
+            self.settings.model = if model.trim().is_empty() {
+                info.default_model.to_string()
+            } else {
+                model.trim().to_string()
+            };
+            if let Some(acct) = info.key_account {
+                if !key.trim().is_empty() {
+                    if let Err(e) = secrets::write_secret(acct, key.trim()) {
+                        self.api_ok = false;
+                        self.api_note = Some(e);
+                        self.push_onboarding_state();
+                        return;
+                    }
+                } else if !secrets::has_secret(acct) {
+                    self.api_ok = false;
+                    self.api_note = Some(format!(
+                        "Paste your {} key first. {}",
+                        info.name, info.key_hint
+                    ));
+                    self.push_onboarding_state();
+                    return;
+                }
+            }
+            let _ = save_settings(&self.settings);
+            self.api_note = Some("Saved. Starting the brain…".into());
+            self.push_onboarding_state();
+            // Consent was given in Step 1, so this spawns the brain now
+            // instead of waiting for the first Ask.
+            self.restart_brain_and_session();
+            self.push_all_views();
+        }
+
+        fn first_run_advance(&mut self) {
+            match self.first_run_step {
+                FirstRunStep::Permissions => {
+                    if !self.perm_checks.can_continue() {
+                        return;
+                    }
+                    // Re-accept with the current provider's recipients.
+                    let rec = self.recipients_now();
+                    let mut c = self.consent();
+                    c.accept(&rec);
+                    self.settings.disclosure_recipients = c
+                        .accepted
+                        .map(|set| set.into_iter().collect())
+                        .unwrap_or_default();
+                    self.first_run_step = FirstRunStep::Api;
+                }
+                FirstRunStep::Api => {
+                    self.first_run_step = FirstRunStep::Connected;
+                    self.start_connected_checks();
+                }
+                FirstRunStep::Connected => {
+                    self.first_run_finish(false);
+                    return;
+                }
+            }
+            self.settings.onboarding_resume_step = Some(self.first_run_step.key().to_string());
+            let _ = save_settings(&self.settings);
+            self.push_all_views();
+        }
+
+        /// Step 3 checklist: brain WS health + provider reachable + a real
+        /// model reply, all live. Safe to call repeatedly (Retry).
+        fn start_connected_checks(&mut self) {
+            self.connected_started = true;
+            // Brain: ensure it is starting/connected.
+            if self.conn == ConnState::Connected {
+                self.connected_checks.brain = CheckState::Ok;
+            } else {
+                self.connected_checks.brain = CheckState::Checking;
+                if self.conn == ConnState::Unreachable {
+                    // Retry path: fresh spawn, not the dead supervisor state.
+                    self.brain_gen += 1;
+                    self.brain.stop();
+                    self.conn = ConnState::Off;
+                }
+                self.ensure_session_connected();
+            }
+            let info = brain_launch::provider(&self.settings.provider);
+            let key = info
+                .key_account
+                .and_then(|a| secrets::read_secret(a).ok().flatten())
+                .unwrap_or_default();
+            if info.key_account.is_some() && key.is_empty() {
+                self.connected_checks.provider = CheckState::Failed;
+                self.connected_provider_note =
+                    Some(format!("No {} key saved. Go back and save one.", info.name));
+                self.connected_checks.model_reply = CheckState::Failed;
+                self.connected_model_note = Some("No key, so the model cannot reply yet.".into());
+                self.push_onboarding_state();
+                return;
+            }
+            self.connected_checks.provider = CheckState::Checking;
+            self.connected_provider_note = Some(format!("Checking {}…", info.name));
+            self.connected_checks.model_reply = CheckState::Checking;
+            self.connected_model_note = Some("Asking the model for a one-word reply…".into());
+            self.push_onboarding_state();
+            // One brain-side doctor run fills both rows (internet/key_valid
+            // -> provider, ok/model_reply -> model reply).
+            let model = self.settings.model.clone();
+            self.spawn_provider_check(
+                info.name.to_string(),
+                model,
+                None,
+                CheckPurpose::Connected,
+            );
+        }
+
+        /// Start button: finish onboarding, open the main popover Drive-ready
+        /// when desktop control + Esc test passed, brain already running.
+        fn first_run_finish(&mut self, anyway: bool) {
+            let brain_ok = self.conn == ConnState::Connected;
+            if !brain_ok && !anyway {
+                // Primary on Step 3 without a brain = retry the checks.
+                self.start_connected_checks();
+                self.push_all_views();
+                return;
+            }
+            if !brain_ok && anyway {
+                // "Start anyway" still needs a brain to be useful; treat as
+                // retry unless connected. (UI only enables it when brain Ok.)
+                self.start_connected_checks();
+                self.push_all_views();
+                return;
+            }
+            self.settings.onboarded = true;
+            self.settings.onboarding_resume_step = None;
+            self.settings.drive_consent = self.perm_checks.desktop_control;
+            if self.perm_checks.drive_ready() {
+                self.settings.mode = AppMode::Drive;
+            } else if self.settings.mode == AppMode::Drive {
+                self.settings.mode = AppMode::DryRun;
+            }
+            let _ = save_settings(&self.settings);
+            if let Some(mut mic) = self.onboarding_mic.take() {
+                mic.stop();
+            }
+            if let Some(w) = self.onboarding_win.as_ref() {
+                w.hide();
+            }
+            self.open_popover();
+            if self.session.is_none() {
+                self.ensure_session_connected();
+            }
+            if self.perm_checks.desktop_control && !self.esc_tested_in_onboarding {
+                self.brain_note = Some(
+                    "Drive stays locked until the Esc-twice test passes in onboarding. You are in Dry-run for now."
+                        .into(),
+                );
+            }
+            self.push_all_views();
+        }
+
+        fn process_async_results(&mut self) {
+            let drained: Vec<AsyncResult> = self.async_rx.try_iter().collect();
+            for res in drained {
+                match res {
+                    AsyncResult::BrainReady {
+                        generation,
+                        supervisor,
+                        status,
+                    } => self.on_brain_ready(generation, supervisor, status),
+                    AsyncResult::ProviderCheck { check, purpose } => {
+                        // plain_reason verbatim, per the doctor contract.
+                        match purpose {
+                            CheckPurpose::ApiTest => {
+                                self.api_checking = false;
+                                self.api_ok = check.ok;
+                                self.api_note = Some(check.plain_reason.clone());
+                            }
+                            CheckPurpose::SavedKey => {
+                                self.api_ok = check.ok;
+                                self.api_note = Some(check.plain_reason.clone());
+                                if self.settings.onboarded {
+                                    self.brain_note = Some(check.plain_reason.clone());
+                                }
+                            }
+                            CheckPurpose::Connected => {
+                                self.connected_checks.provider = match check.code.as_str() {
+                                    "ok" | "empty_reply" => CheckState::Ok,
+                                    "no_credits" | "rate_limited" => CheckState::Warn,
+                                    _ if check.internet == Some(true)
+                                        && check.key_valid == Some(true) =>
+                                    {
+                                        CheckState::Warn
+                                    }
+                                    _ => CheckState::Failed,
+                                };
+                                self.connected_provider_note =
+                                    Some(check.plain_reason.clone());
+                                self.connected_checks.model_reply = if check.ok {
+                                    CheckState::Ok
+                                } else if check.code == "empty_reply"
+                                    || check.code == "rate_limited"
+                                {
+                                    CheckState::Warn
+                                } else {
+                                    CheckState::Failed
+                                };
+                                self.connected_model_note = Some(match &check.model_reply {
+                                    Some(reply) if check.ok => {
+                                        format!("Model replied: \u{201c}{reply}\u{201d}")
+                                    }
+                                    _ => check.plain_reason.clone(),
+                                });
+                            }
+                        }
+                        self.push_all_views();
+                    }
+                }
+            }
+        }
+
         fn restart_brain_and_session(&mut self) {
+            if self.brain_starting {
+                // Queue behind the in-flight start (see on_brain_ready).
+                self.brain_gen += 1;
+                self.brain_restart_pending = true;
+                if let Some(mut sess) = self.session.take() {
+                    sess.close();
+                }
+                self.conn = ConnState::Connecting;
+                self.brain_note = Some("Starting brain…".into());
+                self.push_popover_state();
+                self.push_onboarding_state();
+                return;
+            }
             let had_session = self.session.is_some();
             if let Some(mut s) = self.session.take() {
                 s.close();
@@ -1573,6 +2190,27 @@ mod win_app {
             for ev in drained {
                 match ev {
                     UiEvent::Connected(created) => {
+                        // Stale-brain guard: a brain from an earlier run with
+                        // a different provider/model must not be adopted —
+                        // its key environment is not the one saved in Orbit.
+                        let expected =
+                            brain_launch::spec(&self.settings.provider, &self.settings.model);
+                        if !brain_launch::provider_spec_matches(
+                            created.provider.as_deref(),
+                            &expected,
+                        ) {
+                            if let Some(mut sess) = self.session.take() {
+                                sess.close();
+                            }
+                            self.conn = ConnState::Unreachable;
+                            self.brain_note = Some(brain_launch::stale_brain_note(
+                                created.provider.as_deref().unwrap_or("unknown"),
+                                &expected,
+                                &self.settings.brain_url,
+                            ));
+                            self.push_all_views();
+                            continue;
+                        }
                         self.conn = ConnState::Connected;
                         self.brain_session_id = Some(created.session);
                         self.voice_local_reported = created.voice_local;
@@ -1781,6 +2419,11 @@ mod win_app {
                         });
                     }
                     UiEvent::Error(err) => {
+                        if err.code == "capture" {
+                            self.capture_state = CheckState::Failed;
+                            self.perm_checks.capture = CheckState::Failed;
+                            self.capture_check_note = Some(err.message.clone());
+                        }
                         let clean = brain_launch::redact(&err.message, &[]);
                         self.brain_note = Some(clean.clone());
                         self.overlay.send(OverlayCommand::SetState {
@@ -1797,7 +2440,80 @@ mod win_app {
             self.push_all_views();
         }
 
+        fn poll_onboarding_mic(&mut self) {
+            if self.onboarding_mic.is_none() {
+                return;
+            }
+            let mut done: Option<(CheckState, String)> = None;
+            if let Some(mic) = self.onboarding_mic.as_ref() {
+                for ce in mic.drain() {
+                    match ce {
+                        CaptureAudioEvent::Chunk { .. } => {
+                            self.onboarding_mic_got_audio = true;
+                        }
+                        CaptureAudioEvent::Level(lv) => {
+                            if lv > 0.001 {
+                                self.onboarding_mic_got_audio = true;
+                                done = Some((
+                                    CheckState::Ok,
+                                    "Microphone works. Hold your talk shortcut to speak to Orbit.".into(),
+                                ));
+                            }
+                        }
+                        CaptureAudioEvent::Blocked(msg) => {
+                            done = Some(if mic_consent_state() == MicConsent::Denied {
+                                (
+                                    CheckState::Failed,
+                                    "Windows is blocking the microphone for desktop apps. Open Microphone settings, turn on microphone access, then press Check again.".into(),
+                                )
+                            } else {
+                                (
+                                    CheckState::Warn,
+                                    format!("{msg} No sound was heard during the check (quiet room or muted mic). Say something and press Check again."),
+                                )
+                            });
+                        }
+                        CaptureAudioEvent::Error(e) => {
+                            done = Some((
+                                CheckState::Failed,
+                                format!("Microphone error: {e}. Check Microphone settings, then press Check again."),
+                            ));
+                        }
+                    }
+                }
+            }
+            if done.is_none()
+                && self
+                    .onboarding_mic_deadline
+                    .is_some_and(|d| std::time::Instant::now() >= d)
+            {
+                done = Some(if self.onboarding_mic_got_audio {
+                    (
+                        CheckState::Ok,
+                        "Microphone is open and receiving audio.".into(),
+                    )
+                } else {
+                    (
+                        CheckState::Warn,
+                        "Microphone opened but no audio arrived. Check it is not muted, then press Check again. Typed tasks work without it.".into(),
+                    )
+                });
+            }
+            if let Some((state, note)) = done {
+                if let Some(mut mic) = self.onboarding_mic.take() {
+                    mic.stop();
+                }
+                self.onboarding_mic_deadline = None;
+                self.perm_checks.mic = state;
+                self.mic_note = Some(note);
+                self.push_onboarding_state();
+            }
+        }
+
         fn process_maintenance_tick(&mut self) {
+            // 0. Async brain/key/model results + onboarding mic probe.
+            self.process_async_results();
+            self.poll_onboarding_mic();
             // 1. Drain overlay actions.
             while let Some(oe) = self.overlay.try_recv() {
                 match oe {
@@ -1966,6 +2682,7 @@ mod win_app {
                             && !self.esc_tested_in_onboarding
                         {
                             self.esc_tested_in_onboarding = true;
+                            self.perm_checks.esc_tested = true;
                             self.push_onboarding_state();
                         }
                         self.esc_window_last_t = Some(now_t);
@@ -1978,6 +2695,7 @@ mod win_app {
                             mic.stop();
                         }
                         self.esc_tested_in_onboarding = true;
+                        self.perm_checks.esc_tested = true;
                         if let Some(s) = self.session.as_ref() {
                             s.send(UiCommand::Stop);
                         }
@@ -2084,6 +2802,62 @@ mod win_app {
         }
     }
 
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum MicConsent {
+        Allowed,
+        Denied,
+        Unknown,
+    }
+
+    /// Reads the Windows microphone privacy consent for desktop apps:
+    /// HKCU CapabilityAccessManager ConsentStore microphone (+ NonPackaged).
+    /// "Deny" at either level blocks WASAPI capture for Orbit.
+    fn mic_consent_state() -> MicConsent {
+        use windows::Win32::System::Registry::{
+            HKEY, HKEY_CURRENT_USER, KEY_READ, RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
+        };
+        fn read_value(subkey: &str) -> Option<String> {
+            let sub = wide_z(subkey);
+            let val = wide_z("Value");
+            let mut hkey = HKEY::default();
+            unsafe {
+                if RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(sub.as_ptr()), Some(0), KEY_READ, &mut hkey)
+                    .is_err()
+                {
+                    return None;
+                }
+                let mut buf = [0u16; 64];
+                let mut sz = (buf.len() * 2) as u32;
+                let ok = RegQueryValueExW(
+                    hkey,
+                    PCWSTR(val.as_ptr()),
+                    None,
+                    None,
+                    Some(buf.as_mut_ptr() as *mut u8),
+                    Some(&mut sz),
+                )
+                .is_ok();
+                let _ = RegCloseKey(hkey);
+                if !ok {
+                    return None;
+                }
+                let units = (sz as usize / 2).min(buf.len());
+                let text = String::from_utf16_lossy(&buf[..units]);
+                Some(text.trim_end_matches('\0').trim().to_string())
+            }
+        }
+        let base = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone";
+        let global = read_value(base);
+        let desktop = read_value(&format!(r"{base}\NonPackaged"));
+        if global.as_deref() == Some("Deny") || desktop.as_deref() == Some("Deny") {
+            MicConsent::Denied
+        } else if global.as_deref() == Some("Allow") || desktop.as_deref() == Some("Allow") {
+            MicConsent::Allowed
+        } else {
+            MicConsent::Unknown
+        }
+    }
+
     fn running_app_names() -> Vec<String> {
         let mut names = std::collections::BTreeSet::new();
         for (_, w) in freefall_windows::win::probe::windows() {
@@ -2114,6 +2888,7 @@ mod win_app {
         fake: bool,
         user_queue: Arc<Mutex<VecDeque<UserEvent>>>,
         sink: ChannelSink,
+        mut err_sink: ChannelSink,
         cmd_rx: Receiver<UiCommand>,
     ) {
         let mut stream_real = (!fake).then(WinCaptureStream::new);
@@ -2173,22 +2948,31 @@ mod win_app {
                 .unwrap_or_default()
         }));
         if let Err(e) = client.start(std::time::Duration::from_secs(5)) {
-            client.log.push(e);
+            err_sink.emit(UiEvent::Disconnected(Some(format!(
+                "Brain session did not start: {e}"
+            ))));
             return;
         }
 
-        // Surface capture-start failure instead of silently streaming zero
-        // frames forever (the brain then reports a misleading no-frames
-        // error). The log line reaches the popover/history.
-        if let Some(st) = stream_real.as_mut() {
-            if let Err(e) = freefall_client_core::backend::CaptureStream::start(st, &scope) {
-                client.log.push(format!("Screen capture did not start: {e}"));
-            }
-        }
-        if let Some(st) = stream_fake.as_mut() {
-            if let Err(e) = freefall_client_core::backend::CaptureStream::start(st, &scope) {
-                client.log.push(format!("Screen capture did not start: {e}"));
-            }
+        // Surface capture-start failure in the UI instead of silently
+        // streaming zero frames forever (the brain then reports a misleading
+        // no-frames error, and the user sees nothing at all).
+        let capture_err = if let Some(st) = stream_real.as_mut() {
+            freefall_client_core::backend::CaptureStream::start(st, &scope).err()
+        } else if let Some(st) = stream_fake.as_mut() {
+            freefall_client_core::backend::CaptureStream::start(st, &scope).err()
+        } else {
+            None
+        };
+        if let Some(e) = capture_err {
+            err_sink.emit(UiEvent::Error(
+                freefall_client_core::protocol::ErrorEvent {
+                    code: "capture".into(),
+                    message: format!(
+                        "Screen capture did not start: {e}. Orbit cannot see your screen; check capture in onboarding (Check again) or restart Orbit."
+                    ),
+                },
+            ));
         }
 
         while !client.stopped() {
@@ -2267,12 +3051,32 @@ mod win_app {
             SetTimer(Some(main_hwnd), TIMER_MAINTENANCE_ID, 20, None);
         }
 
-        if !start_background {
+        {
             let mut st = state.borrow_mut();
             if !st.settings.onboarded {
-                st.open_chrome_window(ChromeKind::Onboarding, None);
+                // First launch: FULL onboarding window immediately, never a
+                // hidden tray-only start.
+                if !start_background {
+                    st.open_chrome_window(ChromeKind::Onboarding, None);
+                }
             } else {
-                st.open_popover();
+                if !start_background {
+                    st.open_popover();
+                }
+                // Brain autostart on launch when onboarded with a key (or a
+                // no-key provider): visible Starting -> Connected/error in
+                // the popover, with Retry on failure.
+                let info = brain_launch::provider(&st.settings.provider);
+                let key_ready = info.key_account.is_none_or(secrets::has_secret);
+                if key_ready && st.disclosure_accepted() {
+                    st.ensure_session_connected();
+                } else if !key_ready {
+                    st.brain_note = Some(format!(
+                        "{} needs an API key. Open Settings > Models to paste one.",
+                        info.name
+                    ));
+                    st.push_popover_state();
+                }
             }
         }
 
@@ -2383,7 +3187,11 @@ mod win_app {
                         WM_COPYDATA => {
                             let cds = &*(lparam.0 as *const COPYDATASTRUCT);
                             if cds.dwData == COPYDATA_OPEN_TAG {
-                                st.open_popover();
+                                if st.settings.onboarded {
+                                    st.open_popover();
+                                } else {
+                                    st.open_chrome_window(ChromeKind::Onboarding, None);
+                                }
                             }
                             return LRESULT(1);
                         }

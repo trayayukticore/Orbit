@@ -55,6 +55,7 @@ class AnthropicProvider:
         self.timing = StreamTiming()
         headers = {"x-api-key": self._key, "anthropic-version": API_VERSION, "content-type": "application/json"}
         payload = build_payload(self.model, messages, images, max_tokens)
+        yielded = False
         async for ev in sse_json(
             f"{self.base_url}/messages", headers=headers, payload=payload, timing=self.timing, base_url=self.base_url
         ):
@@ -63,6 +64,7 @@ class AnthropicProvider:
                 delta = ev.get("delta", {})
                 text = delta.get("text") if delta.get("type") == "text_delta" else None
                 if text:
+                    yielded = True
                     self.timing.mark_token()
                     yield text
             elif kind == "message_start":
@@ -73,6 +75,11 @@ class AnthropicProvider:
             elif kind == "error":
                 raise ProviderError(f"Anthropic error: {ev.get('error', {}).get('type', 'unknown')}")
             elif kind == "message_stop":
+                if not yielded:
+                    raise ProviderError(
+                        f"anthropic model {self.model}: it returned no text. Pick another model in Settings > Models.",
+                        code="empty_reply",
+                    )
                 self.timing.mark_done()
                 return
         raise ProviderError("Anthropic stream ended before message_stop")

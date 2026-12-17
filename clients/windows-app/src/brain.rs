@@ -192,7 +192,9 @@ pub fn probe_port_listening(host: &str, port: u16) -> bool {
 }
 
 pub fn probe_ws_handshake(url: &str) -> bool {
-    WsTransport::connect(url, Duration::from_millis(250)).is_ok()
+    // Loopback refusal is instant; 150 ms is ample for a live brain to
+    // accept + handshake, and keeps the readiness poll tight.
+    WsTransport::connect(url, Duration::from_millis(150)).is_ok()
 }
 
 #[derive(Debug, Clone)]
@@ -602,7 +604,9 @@ impl BrainSupervisor {
 
             let deadline = Instant::now() + Duration::from_secs(15);
             while Instant::now() < deadline {
-                if probe_ws_handshake(&cfg.url) {
+                // Cheap TCP gate first so we do not pay a full WS handshake
+                // attempt against a port that is not listening yet.
+                if probe_port_listening(&host, port) && probe_ws_handshake(&cfg.url) {
                     self.status = BrainStatus::Ready { external: false };
                     return self.status.clone();
                 }
@@ -619,7 +623,7 @@ impl BrainSupervisor {
                     self.status = BrainStatus::Failed(reason);
                     return self.status.clone();
                 }
-                std::thread::sleep(Duration::from_millis(100));
+                std::thread::sleep(Duration::from_millis(50));
             }
             let tail = win_proc::read_log_tail(&log_path, 4096);
             let reason = brain_launch::explain_failure(&tail, port, bundled);
@@ -668,5 +672,208 @@ mod tests {
         assert!((reconnect_backoff_s(0, 0.0) - 0.25).abs() < 1e-6);
         assert!((reconnect_backoff_s(0, 1.0) - 0.50).abs() < 1e-6);
         assert!((reconnect_backoff_s(6, 1.0) - 30.0).abs() < 1e-6);
+    }
+}
+
+/// Result of `freefall doctor --check-provider --json` (brain-side
+/// connection test). `plain_reason` is shown to the user verbatim.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProviderCheck {
+    pub ok: bool,
+    pub code: String,
+    pub internet: Option<bool>,
+    pub key_valid: Option<bool>,
+    pub model_reply: Option<String>,
+    pub plain_reason: String,
+    pub provider: String,
+    pub latency_ms: Option<f64>,
+}
+
+impl ProviderCheck {
+    pub fn failed(code: &str, reason: impl Into<String>, provider: &str) -> Self {
+        Self {
+            ok: false,
+            code: code.to_string(),
+            internet: None,
+            key_valid: None,
+            model_reply: None,
+            plain_reason: reason.into(),
+            provider: provider.to_string(),
+            latency_ms: None,
+        }
+    }
+}
+
+/// Parses the doctor JSON (all fields always present per connection.py).
+/// Tolerates leading log lines by taking the last JSON-object line.
+pub fn parse_provider_check(stdout: &str, spec: &str) -> ProviderCheck {
+    let line = stdout
+        .lines()
+        .map(str::trim)
+        .rfind(|l| l.starts_with('{') && l.ends_with('}'));
+    let Some(line) = line else {
+        return ProviderCheck::failed(
+            "error",
+            "The connection test did not return a result. Try again.",
+            spec,
+        );
+    };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+        return ProviderCheck::failed(
+            "error",
+            "The connection test returned something unreadable. Try again.",
+            spec,
+        );
+    };
+    ProviderCheck {
+        ok: v.get("ok").and_then(|x| x.as_bool()).unwrap_or(false),
+        code: v
+            .get("code")
+            .and_then(|x| x.as_str())
+            .unwrap_or("error")
+            .to_string(),
+        internet: v.get("internet").and_then(|x| x.as_bool()),
+        key_valid: v.get("key_valid").and_then(|x| x.as_bool()),
+        model_reply: v
+            .get("model_reply")
+            .and_then(|x| x.as_str())
+            .map(str::to_string),
+        plain_reason: v
+            .get("plain_reason")
+            .and_then(|x| x.as_str())
+            .unwrap_or("The connection test finished without a reason.")
+            .to_string(),
+        provider: v
+            .get("provider")
+            .and_then(|x| x.as_str())
+            .unwrap_or(spec)
+            .to_string(),
+        latency_ms: v.get("latency_ms").and_then(|x| x.as_f64()),
+    }
+}
+
+/// Runs the brain-side connection test with the SAME environment the brain
+/// gets (minimal system vars + saved key vars), plus `typed_key` overriding
+/// the provider's key var so an unsaved key can be tested. Blocking: call
+/// off the UI thread. Hard timeout kills the child.
+pub fn run_provider_check(
+    provider: &str,
+    model: &str,
+    live_provider: &str,
+    typed_key: Option<&str>,
+    timeout: Duration,
+) -> ProviderCheck {
+    let spec = brain_launch::spec(provider, model);
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|p| p.to_path_buf()))
+        .unwrap_or_else(|| PathBuf::from("."));
+    let Some(plan) = find_python_for_app(&exe_dir) else {
+        return ProviderCheck::failed(
+            "error",
+            "Orbit's brain files were not found, so the connection test cannot run. Reinstall Orbit, then try again.",
+            &spec,
+        );
+    };
+    let needed = brain_launch::brain_key_accounts(provider, live_provider);
+    let mut key_map = secrets::keys_for(&needed);
+    if let (Some(acct), Some(key)) = (
+        brain_launch::provider(provider).key_account,
+        typed_key.map(str::trim).filter(|k| !k.is_empty()),
+    ) {
+        key_map.insert(acct.to_string(), key.to_string());
+    }
+    let sys_env: BTreeMap<String, String> = std::env::vars().collect();
+    let child_env = build_child_env(&sys_env, &key_map);
+    for v in key_map.values_mut() {
+        // SAFETY: overwrite credential bytes before drop.
+        unsafe { secrets::wipe_bytes(v.as_bytes_mut()) };
+    }
+    drop(key_map);
+
+    let mut cmd = std::process::Command::new(&plan.python);
+    cmd.args(&plan.flags)
+        .args([
+            "-m",
+            "freefall.cli",
+            "doctor",
+            "--check-provider",
+            "--json",
+            "--provider",
+            &spec,
+        ])
+        .env_clear()
+        .envs(&child_env)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            return ProviderCheck::failed(
+                "error",
+                format!("The connection test could not start: {e}"),
+                &spec,
+            );
+        }
+    };
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_status)) => break,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return ProviderCheck::failed(
+                        "timeout",
+                        "The connection test timed out. Check your internet connection, then try again.",
+                        &spec,
+                    );
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => {
+                return ProviderCheck::failed(
+                    "error",
+                    format!("The connection test failed: {e}"),
+                    &spec,
+                );
+            }
+        }
+    }
+    use std::io::Read;
+    let mut out = String::new();
+    if let Some(mut stdout) = child.stdout.take() {
+        let _ = stdout.read_to_string(&mut out);
+    }
+    parse_provider_check(&out, &spec)
+}
+
+#[cfg(test)]
+mod provider_check_tests {
+    use super::*;
+
+    #[test]
+    fn parses_doctor_json_and_shows_plain_reason() {
+        let stdout = "some log line\n{\"ok\": false, \"code\": \"no_credits\", \"internet\": true, \"key_valid\": true, \"model_reply\": null, \"plain_reason\": \"OpenRouter says this account is out of credit.\", \"provider\": \"openrouter:nvidia/nemotron-3.5-super-vl:free\", \"latency_ms\": 812.0, \"first_token_ms\": null}\n";
+        let r = parse_provider_check(stdout, "openrouter:x");
+        assert!(!r.ok);
+        assert_eq!(r.code, "no_credits");
+        assert_eq!(r.internet, Some(true));
+        assert_eq!(r.key_valid, Some(true));
+        assert!(r.plain_reason.contains("out of credit"));
+        let ok = parse_provider_check(
+            "{\"ok\":true,\"code\":\"ok\",\"internet\":true,\"key_valid\":true,\"model_reply\":\"OK\",\"plain_reason\":\"Connected.\",\"provider\":\"openrouter:m\",\"latency_ms\":10.0,\"first_token_ms\":9.0}",
+            "openrouter:m",
+        );
+        assert!(ok.ok && ok.model_reply.as_deref() == Some("OK"));
+        assert_eq!(parse_provider_check("garbage", "s").code, "error");
     }
 }

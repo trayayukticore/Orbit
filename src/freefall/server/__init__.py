@@ -20,8 +20,9 @@ from pathlib import Path
 from websockets.asyncio.server import serve as listen
 from websockets.exceptions import ConnectionClosed, InvalidMessage, InvalidUpgrade
 
-from .dispatch import DryRunOnly
-from .session import Session
+# .session (and its PIL/brain/provider stack) is imported lazily in
+# Hub.websocket / warmed after the bind in serve(): listening on the port
+# must not wait for imports the first session needs.
 
 
 def socket_path(port):
@@ -47,6 +48,9 @@ class Hub:
         self.sessions = set()
 
     async def websocket(self, ws):
+        from .dispatch import DryRunOnly
+        from .session import Session
+
         if ws.request.path != "/v1/session":
             await ws.close(1008, "expected /v1/session")
             return
@@ -175,7 +179,14 @@ def ws_logger() -> logging.Logger:
     return log
 
 
+def _warm_session_stack():
+    from . import session  # noqa: F401
+
+
 async def serve(host, port, cfg):
+    from ..config import ensure_loopback_no_proxy
+
+    ensure_loopback_no_proxy()
     hub = Hub(cfg)
     path = socket_path(port)
     async with listen(hub.websocket, host, port, max_size=8 << 20, origins=[None], logger=ws_logger()):
@@ -184,4 +195,17 @@ async def serve(host, port, cfg):
         else:
             control = await asyncio.start_unix_server(hub.control, path)
         async with control:
-            await asyncio.Future()
+            # Only now is it true: printing this before the bind let the app
+            # connect to a previous brain still holding the port (old key,
+            # old model) when this one had actually failed to start.
+            print(
+                f"brain listening on ws://{host}:{port}/v1/session (provider={cfg.provider} decider={cfg.decider})",
+                flush=True,
+            )
+            # Warm the session stack off the loop so the first
+            # session.create does not pay the import cost.
+            warm = asyncio.create_task(asyncio.to_thread(_warm_session_stack))
+            try:
+                await asyncio.Future()
+            finally:
+                warm.cancel()

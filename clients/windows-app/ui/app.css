@@ -288,3 +288,191 @@ button, input, select, textarea {
   display: inline-block;
   flex: none;
 }
+
+/* ==========================================================================
+   Orbit design layer — Apple/Meta-grade polish on the existing tokens.
+   Clean hierarchy, generous spacing, soft rounded cards, one accent
+   (TYC Orbit orange), calm micro-interactions, proper dark mode via tokens.
+   ========================================================================== */
+:root {
+  --radius-card: 16px;
+  --radius-field: 12px;
+  --radius-button: 999px;
+  --radius-popover: 20px;
+  --shadow-card: 0 1px 2px rgba(16, 18, 24, 0.05), 0 8px 24px rgba(16, 18, 24, 0.06);
+  --shadow-pop: 0 2px 6px rgba(16, 18, 24, 0.08), 0 18px 44px rgba(16, 18, 24, 0.16);
+  --accent-soft: var(--ff-canopy-soft);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 24px rgba(0, 0, 0, 0.35);
+    --shadow-pop: 0 2px 6px rgba(0, 0, 0, 0.45), 0 18px 44px rgba(0, 0, 0, 0.55);
+  }
+}
+html, body {
+  font-size: 14px;
+  letter-spacing: -0.006em;
+  text-rendering: optimizeLegibility;
+}
+.display { font-size: 34px; font-weight: 700; letter-spacing: -0.022em; line-height: 1.12; }
+.title { font-size: 20px; font-weight: 700; letter-spacing: -0.016em; }
+.headline { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+.caption { font-size: 12px; font-weight: 500; }
+.muted { color: var(--ink-2); }
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  padding: 16px 18px;
+  box-shadow: var(--shadow-card);
+}
+body.solid .card, .ob-main .card { background: var(--surface); }
+.card-warn { border-color: color-mix(in srgb, var(--hold) 55%, transparent); }
+
+.btn {
+  border-radius: var(--radius-button);
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  border: 1px solid var(--hairline);
+  background: var(--surface-sunken);
+  transition: transform 0.16s var(--ease-out), background 0.16s ease, opacity 0.16s ease, box-shadow 0.16s ease;
+}
+.btn:hover:not(:disabled) { background: color-mix(in srgb, var(--surface-sunken) 70%, var(--ink) 6%); }
+.btn:active:not(:disabled) { transform: scale(0.97); }
+.btn-primary {
+  background: linear-gradient(180deg, var(--canopy-hi), var(--canopy));
+  border-color: transparent;
+  color: #fff;
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--canopy) 38%, transparent);
+  padding: 10px 22px;
+  font-size: 14px;
+}
+.btn-primary:hover:not(:disabled) { background: linear-gradient(180deg, var(--canopy), var(--canopy-deep)); }
+.btn-link { color: var(--canopy-deep); border-radius: 999px; padding: 6px 10px; transition: background 0.16s ease; }
+.btn-link:hover:not(:disabled) { color: var(--canopy-deep); text-decoration: none; background: var(--accent-soft); }
+@media (prefers-color-scheme: dark) { .btn-link, .btn-link:hover:not(:disabled) { color: var(--canopy-hi); } }
+
+.field-input {
+  padding: 11px 14px;
+  border-radius: var(--radius-field);
+  border: 1px solid var(--hairline);
+  background: var(--surface-sunken);
+  font-size: 14px;
+  outline: none;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+}
+.field-input:focus {
+  border-color: var(--canopy);
+  background: var(--surface);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+select.field-input { appearance: none; }
+
+/* iOS-style segmented control */
+.pill-segments {
+  border-radius: 12px;
+  padding: 3px;
+  gap: 3px;
+  border: none;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.pill-segments button {
+  border-radius: 9px;
+  padding: 7px 8px;
+  font-size: 13px;
+  transition: background 0.2s var(--ease-out), color 0.2s ease, box-shadow 0.2s ease, transform 0.16s var(--ease-out);
+}
+.pill-segments button:active { transform: scale(0.97); }
+.pill-segments button[aria-checked="true"] {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 2px 8px rgba(16, 18, 24, 0.14), 0 0 0 0.5px var(--hairline);
+}
+
+/* Apple-style switch for every checkbox */
+input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 48px; height: 29px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 18%, transparent);
+  position: relative;
+  cursor: pointer;
+  flex: none;
+  margin: 0;
+  transition: background 0.24s var(--ease-out);
+}
+input[type="checkbox"]::after {
+  content: "";
+  position: absolute; top: 2px; left: 2px;
+  width: 25px; height: 25px;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 2px 6px rgba(0,0,0,0.22);
+  transition: transform 0.24s var(--ease-out);
+}
+input[type="checkbox"]:checked { background: var(--landed); }
+input[type="checkbox"]:checked::after { transform: translateX(19px); }
+input[type="checkbox"]:focus-visible { outline: 2px solid var(--canopy); outline-offset: 2px; }
+
+.keycap {
+  border-radius: 7px;
+  padding: 2px 8px;
+  background: var(--surface-sunken);
+  box-shadow: inset 0 -1px 0 var(--hairline-strong);
+}
+.dot { width: 8px; height: 8px; }
+.mark-logo { border-radius: 22%; box-shadow: var(--shadow-card); }
+
+/* Live status tick (onboarding checks) */
+.tick {
+  width: 28px; height: 28px;
+  border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center;
+  flex: none;
+  font-size: 14px; font-weight: 700;
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink-3);
+  transition: background 0.28s var(--ease-out), color 0.28s ease, transform 0.28s var(--ease-out);
+}
+.tick[data-state="ok"] { background: var(--landed); color: #fff; transform: scale(1.04); }
+.tick[data-state="warn"] { background: var(--hold); color: #fff; }
+.tick[data-state="failed"] { background: var(--cutaway); color: #fff; }
+.tick[data-state="checking"] { background: var(--accent-soft); color: var(--canopy-deep); }
+.tick[data-state="checking"] .tick-glyph { animation: orbit-spin 0.9s linear infinite; display: inline-block; }
+@keyframes orbit-spin { to { transform: rotate(360deg); } }
+@keyframes orbit-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+.rise { animation: orbit-rise 0.45s var(--ease-out) both; }
+
+/* Progress segments */
+.progress { display: flex; gap: 6px; }
+.progress span {
+  height: 5px; flex: 1; border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
+  transition: background 0.35s var(--ease-out);
+}
+.progress span.done { background: var(--canopy); }
+
+/* Check / permission row card */
+.check-row {
+  display: flex; align-items: flex-start; gap: 14px;
+  padding: 18px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+  transition: border-color 0.25s ease;
+}
+.check-row[data-state="ok"] { border-color: color-mix(in srgb, var(--landed) 45%, transparent); }
+.check-row[data-state="failed"] { border-color: color-mix(in srgb, var(--cutaway) 50%, transparent); }
+.check-row[data-state="warn"] { border-color: color-mix(in srgb, var(--hold) 55%, transparent); }
+.check-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.check-note { font-size: 13px; color: var(--ink-2); line-height: 1.5; }
+
+@media (forced-colors: active) {
+  .tick, .progress span.done { forced-color-adjust: none; }
+  input[type="checkbox"] { border: 1px solid ButtonText; }
+}

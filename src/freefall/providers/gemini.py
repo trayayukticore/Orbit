@@ -110,6 +110,11 @@ class GeminiProvider:
                     self.thinking = None
                     continue
                 raise
+            if not yielded:
+                raise ProviderError(
+                    f"gemini model {self.model}: it returned no text. Pick another model in Settings > Models.",
+                    code="empty_reply",
+                )
             self.timing.mark_done()
             return
 

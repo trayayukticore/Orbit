@@ -126,6 +126,66 @@ def _is_loopback(host: str | None) -> bool:
     return ip.is_loopback
 
 
+PROXY_ENVS = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")
+LOOPBACK_NO_PROXY = ("127.0.0.1", "localhost", "::1")
+
+
+def ensure_loopback_no_proxy(env=None) -> None:
+    """Make sure NO_PROXY/no_proxy cover loopback when a proxy is configured.
+
+    A proxy set without NO_PROXY (common on Windows: a system proxy exported
+    by hand, or a VPN client) would otherwise carry traffic for the local
+    brain (127.0.0.1:8765), Ollama and the local Whisper server to the proxy,
+    which cannot reach them: the app then reports "not connecting" while the
+    internet is fine. Existing entries are kept; nothing is set when no proxy
+    is configured, so a plain environment stays untouched."""
+    env = os.environ if env is None else env
+    if not any(env.get(name) for name in PROXY_ENVS):
+        return
+    for name in ("NO_PROXY", "no_proxy"):
+        # Bracketed IPv6 ("[::1]", as some tools write it) makes httpx raise
+        # InvalidURL when it builds its proxy patterns, breaking every remote
+        # client; the bare form is what httpx (and curl) accept here.
+        entries = [
+            e.strip().strip("[]") if e.strip().startswith("[") else e.strip()
+            for e in (env.get(name) or "").split(",")
+            if e.strip()
+        ]
+        lowered = {e.lower() for e in entries}
+        entries += [host for host in LOOPBACK_NO_PROXY if host not in lowered]
+        env[name] = ",".join(entries)
+
+
+def _no_proxy_match(host: str, env) -> bool:
+    host = host.strip("[]").lower().rstrip(".")
+    for name in ("NO_PROXY", "no_proxy"):
+        for entry in (env.get(name) or "").split(","):
+            entry = entry.strip().lower().rstrip(".")
+            if not entry:
+                continue
+            entry = entry.split("://")[-1].split("/")[0].split(":")[0].strip("[]")
+            if entry == "*" or host == entry or host.endswith("." + entry.lstrip(".")):
+                return True
+    return False
+
+
+def proxy_for_url(url: str, env=None) -> str | None:
+    """The proxy URL the environment asks for `url`, or None for a direct
+    connection: loopback and NO_PROXY hosts always go direct, https uses
+    HTTPS_PROXY, http uses HTTP_PROXY, ALL_PROXY is the fallback. For clients
+    that must not use trust_env (it would also read ~/.netrc credentials)."""
+    env = os.environ if env is None else env
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    if _is_loopback(host) or _no_proxy_match(host, env):
+        return None
+    names = ("HTTPS_PROXY", "https_proxy") if parts.scheme == "https" else ("HTTP_PROXY", "http_proxy")
+    for name in (*names, "ALL_PROXY", "all_proxy"):
+        if env.get(name):
+            return env[name].strip()
+    return None
+
+
 def ws_proxy(url: str) -> bool | None:
     """`proxy=` for websockets' connect: None (direct) for a loopback host, so
     a local server never sends its key and frames through a proxy (as the
@@ -250,7 +310,9 @@ class Config:
     # ---- secrets (never stored, read from env at call time) ----
     def api_key(self, vendor: str) -> str | None:
         for name in self.key_envs.get(vendor, []):
-            value = os.environ.get(name)
+            # A key pasted with a trailing space or newline is the same key;
+            # sent raw it makes an invalid Authorization header / a 401.
+            value = (os.environ.get(name) or "").strip()
             if value:
                 return value
         return None
@@ -258,7 +320,7 @@ class Config:
     def api_key_source(self, vendor: str) -> str | None:
         """Name of the env var that supplies the key (never the value)."""
         for name in self.key_envs.get(vendor, []):
-            if os.environ.get(name):
+            if (os.environ.get(name) or "").strip():
                 return name
         return None
 
@@ -272,8 +334,8 @@ class Config:
         """The configured URL before check_base_url. Only for callers with a
         stricter check of their own (whisper-local: loopback only, in
         audio/stt.loopback_url)."""
-        env = os.environ.get(f"FREEFALL_{vendor.upper().replace('-', '_')}_BASE_URL")
-        return (env or self.base_urls.get(vendor) or "").rstrip("/")
+        env = (os.environ.get(f"FREEFALL_{vendor.upper().replace('-', '_')}_BASE_URL") or "").strip()
+        return (env or self.base_urls.get(vendor) or "").strip().rstrip("/")
 
     def ollama_think(self, model: str) -> bool:
         """True when config keeps Ollama thinking on for `model`."""

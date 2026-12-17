@@ -6,111 +6,182 @@
   <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="app.css">
   <style>
-    body { background: var(--surface); height: 100vh; display: flex; flex-direction: column; }
-    .ob-main { flex: 1; padding: 28px 36px; display: flex; flex-direction: column; gap: 16px; overflow: auto; }
-    .ob-footer { padding: 14px 36px; border-top: 1px solid var(--hairline); display: flex; align-items: center; gap: 10px; background: var(--surface-sunken); }
-    .perm-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--hairline); border-radius: var(--radius-card); }
-    .stage { border-radius: var(--radius-card); border: 1px solid var(--hairline-strong); background: var(--surface-sunken); padding: 16px; min-height: 150px; display: flex; flex-direction: column; gap: 10px; }
+    body {
+      height: 100vh; display: flex; flex-direction: column;
+      background:
+        radial-gradient(900px 480px at 85% -10%, var(--accent-soft), transparent 60%),
+        var(--surface-sunken);
+    }
+    .ob-scroll { flex: 1; overflow: auto; }
+    .ob-main {
+      max-width: 700px; margin: 0 auto; width: 100%;
+      padding: 44px 32px 28px;
+      display: flex; flex-direction: column; gap: 18px;
+    }
+    .ob-hero { display: flex; flex-direction: column; gap: 14px; }
+    .ob-logo { width: 60px; height: 60px; border-radius: 16px; }
+    .ob-eyebrow {
+      font-size: 12px; font-weight: 700; letter-spacing: 0.08em;
+      text-transform: uppercase; color: var(--canopy-deep);
+    }
+    @media (prefers-color-scheme: dark) { .ob-eyebrow { color: var(--canopy-hi); } }
+    .ob-subtitle { font-size: 16px; color: var(--ink-2); line-height: 1.55; margin: 0; max-width: 560px; }
+    .ob-step { display: flex; flex-direction: column; gap: 12px; }
+    .ob-footer {
+      border-top: 1px solid var(--hairline);
+      background: color-mix(in srgb, var(--surface) 82%, transparent);
+      backdrop-filter: blur(18px) saturate(1.4);
+      -webkit-backdrop-filter: blur(18px) saturate(1.4);
+    }
+    .ob-footer-inner {
+      max-width: 700px; margin: 0 auto; width: 100%;
+      padding: 16px 32px; display: flex; align-items: center; gap: 12px;
+    }
+    .ob-primary { min-width: 190px; padding: 13px 28px; font-size: 15px; }
+    .field-label { font-size: 13px; font-weight: 600; color: var(--ink-2); margin-bottom: 6px; display: block; }
+    .api-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
+    .api-note { font-size: 13px; line-height: 1.5; border-radius: 12px; padding: 11px 14px; background: var(--surface-sunken); color: var(--ink-2); }
+    .api-note[data-kind="ok"] { background: color-mix(in srgb, var(--landed) 13%, transparent); color: var(--ink); }
+    .api-note[data-kind="error"] { background: color-mix(in srgb, var(--cutaway) 11%, transparent); color: var(--ink); }
+    .consent-row { display: flex; align-items: flex-start; gap: 14px; cursor: pointer; }
+    .consent-row .check-body { padding-top: 2px; }
   </style>
 </head>
 <body>
-  <main class="ob-main" aria-label="Orbit onboarding">
-    <div class="row" style="gap:10px;">
-      <img class="mark-logo" style="width:28px;height:28px;" src="orbit-logo.png" alt="" aria-hidden="true">
-      <span class="caption" id="ob-progress">Step 1 of 5</span>
-    </div>
-    <h1 id="ob-title" class="display">Pick your model</h1>
-    <p id="ob-subtitle" class="muted" style="margin:0;"></p>
-
-    <section id="step-agent" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
-      <div class="card">
-        <div class="row" style="margin-bottom:8px;">
-          <label for="ob-provider" class="headline">Provider</label>
-          <span class="spacer"></span>
-          <select id="ob-provider" class="field-input" style="width:220px;"></select>
+  <div class="ob-scroll">
+    <main class="ob-main" aria-label="Orbit onboarding">
+      <div class="ob-hero rise">
+        <img class="mark-logo ob-logo" src="orbit-logo.png" alt="" aria-hidden="true">
+        <div>
+          <div class="ob-eyebrow" id="ob-progress-label">Step 1 of 3 · Permissions</div>
+          <h1 id="ob-title" class="display" style="margin-top:6px;">Let Orbit see and hear</h1>
+          <p id="ob-subtitle" class="ob-subtitle" style="margin-top:8px;"></p>
         </div>
+        <div class="progress" aria-hidden="true">
+          <span id="prog-1"></span><span id="prog-2"></span><span id="prog-3"></span>
+        </div>
+      </div>
+
+      <!-- Step 1 · Permissions -->
+      <section id="step-fr-permissions" class="ob-step hidden">
+        <div class="check-row" id="row-mic" data-state="pending">
+          <span class="tick" id="tick-mic" data-state="pending"><span class="tick-glyph">•</span></span>
+          <div class="check-body">
+            <div class="headline">Microphone</div>
+            <div class="check-note" id="perm-mic-state">Checking…</div>
+            <div class="row hidden" id="mic-actions" style="margin-top:6px;">
+              <button id="btn-open-mic-settings" class="btn" type="button">Open Microphone settings</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="check-row" id="row-capture" data-state="pending">
+          <span class="tick" id="tick-capture" data-state="pending"><span class="tick-glyph">•</span></span>
+          <div class="check-body">
+            <div class="headline">Screen capture</div>
+            <div class="check-note" id="perm-cap-state">Checking…</div>
+          </div>
+        </div>
+
+        <div class="card" style="display:flex;flex-direction:column;gap:14px;">
+          <div>
+            <div class="headline">What Orbit shares</div>
+            <p id="ob-disclosure" class="check-note selectable" style="margin:4px 0 0;"></p>
+          </div>
+          <div id="ob-private-row" class="row hidden">
+            <label for="ob-private-app" class="muted">App to share</label>
+            <select id="ob-private-app" class="field-input" style="width:240px;"></select>
+          </div>
+          <div>
+            <button id="ob-toggle-private" type="button" class="btn-link">Use Private mode instead</button>
+          </div>
+          <div class="divider"></div>
+          <label class="consent-row">
+            <input id="chk-share" type="checkbox">
+            <span class="check-body">
+              <span class="headline">Share my screen with the AI provider</span>
+              <span class="check-note">Required. Nothing is sent until you ask Orbit to do something, and Windows draws a yellow border around what is shared.</span>
+            </span>
+          </label>
+          <label class="consent-row">
+            <input id="chk-desktop" type="checkbox">
+            <span class="check-body">
+              <span class="headline">Let Orbit control my mouse and keyboard (Drive)</span>
+              <span class="check-note">Orbit clicks and types for you. Press <span class="keycap">Esc</span> twice any time to stop it instantly.</span>
+            </span>
+          </label>
+          <div class="row" style="gap:10px;">
+            <span class="tick" id="tick-esc" data-state="pending" style="width:24px;height:24px;font-size:12px;"><span class="tick-glyph">•</span></span>
+            <span class="check-note" id="perm-esc-state">Test your emergency stop: press Esc twice within 1 second.</span>
+          </div>
+        </div>
+
         <div class="row">
-          <label for="ob-key" class="headline">API key</label>
-          <span class="spacer"></span>
-          <input id="ob-key" type="password" class="field-input mono" style="width:220px;" placeholder="Saved only in Credential Manager">
-          <button id="ob-save-key" type="button" class="btn">Save key</button>
+          <button id="btn-recheck" class="btn" type="button">Check again</button>
+          <span class="caption">Microphone and capture problems never block typed tasks.</span>
         </div>
-        <div id="ob-key-note" class="caption" style="margin-top:8px;"></div>
-      </div>
-      <div class="muted" style="font-size:12px;">Or pick Demo to try a scripted offline run with no key and no network.</div>
-    </section>
+      </section>
 
-    <section id="step-share" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
-      <div class="card">
-        <p id="ob-disclosure" class="selectable" style="margin:0 0 10px;"></p>
-        <div id="ob-private-row" class="row hidden" style="margin-bottom:8px;">
-          <label for="ob-private-app" class="muted">App to share</label>
-          <select id="ob-private-app" class="field-input" style="width:220px;"></select>
+      <!-- Step 2 · API setup -->
+      <section id="step-fr-api" class="ob-step hidden">
+        <div class="card" style="display:flex;flex-direction:column;gap:16px;padding:22px;">
+          <div>
+            <label class="field-label" for="ob-provider">Provider</label>
+            <select id="ob-provider" class="field-input"></select>
+          </div>
+          <div>
+            <label class="field-label" for="ob-model">Model</label>
+            <input id="ob-model" type="text" class="field-input mono" style="font-size:13px;" autocomplete="off" spellcheck="false">
+          </div>
+          <div id="ob-key-wrap">
+            <label class="field-label" for="ob-key">API key</label>
+            <input id="ob-key" type="password" class="field-input mono" style="font-size:13px;" placeholder="Paste your key" autocomplete="off">
+            <div id="ob-key-note" class="caption" style="margin-top:7px;"></div>
+          </div>
+          <div id="ob-api-note" class="api-note hidden" role="status" aria-live="polite"></div>
+          <div class="api-actions">
+            <button id="ob-test" type="button" class="btn">Test connection</button>
+            <button id="ob-save" type="button" class="btn btn-primary">Save &amp; start brain</button>
+          </div>
         </div>
-        <button id="ob-toggle-private" type="button" class="btn-link">Use Private mode instead</button>
-      </div>
-    </section>
+        <p class="caption" style="margin:0 4px;">Your key is stored only in Windows Credential Manager on this PC. Test connection makes one real HTTPS request to the provider.</p>
+      </section>
 
-    <section id="step-permissions" class="hidden" style="display:flex;flex-direction:column;gap:10px;">
-      <div class="perm-row">
-        <div style="flex:1;">
-          <div class="headline">1. Microphone</div>
-          <div id="perm-mic-state" class="caption">Optional for typed tasks; needed for push-to-talk.</div>
+      <!-- Step 3 · Connected -->
+      <section id="step-fr-connected" class="ob-step hidden">
+        <div class="check-row" id="row-brain" data-state="pending">
+          <span class="tick" id="tick-brain" data-state="pending"><span class="tick-glyph">•</span></span>
+          <div class="check-body">
+            <div class="headline">Brain</div>
+            <div class="check-note" id="conn-brain-note">Waiting…</div>
+          </div>
+          <button id="btn-retry-brain" class="btn hidden" type="button">Retry</button>
         </div>
-        <button id="btn-open-mic-settings" class="btn" type="button">Microphone settings</button>
-      </div>
-      <div class="perm-row">
-        <div style="flex:1;">
-          <div class="headline">2. Test your emergency stop</div>
-          <div id="perm-esc-state" class="caption">Press Esc twice within 1 second now. Drive and Background stay locked until it passes once.</div>
+        <div class="check-row" id="row-provider" data-state="pending">
+          <span class="tick" id="tick-provider" data-state="pending"><span class="tick-glyph">•</span></span>
+          <div class="check-body">
+            <div class="headline">Provider reachable</div>
+            <div class="check-note" id="conn-provider-note">Waiting…</div>
+          </div>
         </div>
-        <span id="perm-esc-badge" class="keycap">Waiting</span>
-      </div>
-      <div class="perm-row">
-        <div style="flex:1;">
-          <div class="headline">3. Local capture check</div>
-          <div id="perm-cap-state" class="caption">Grabs one frame locally (nothing is sent).</div>
+        <div class="check-row" id="row-model" data-state="pending">
+          <span class="tick" id="tick-model" data-state="pending"><span class="tick-glyph">•</span></span>
+          <div class="check-body">
+            <div class="headline">Model reply</div>
+            <div class="check-note" id="conn-model-note">Waiting…</div>
+          </div>
         </div>
-        <button id="btn-test-capture" class="btn" type="button">Test capture</button>
-      </div>
-      <div class="card">
-        <div class="headline">Administrator windows (UIPI)</div>
-        <div class="caption">Windows blocks standard apps from typing into or catching Esc over elevated Administrator windows; Orbit never asks for admin rights.</div>
-      </div>
-    </section>
-
-    <section id="step-voice" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
-      <div class="card" style="display:flex;flex-direction:column;gap:10px;">
-        <div class="row">
-          <span>Talk shortcut</span>
-          <span class="spacer"></span>
-          <span id="ob-talk-keycap" class="keycap">Ctrl+Space</span>
-        </div>
-        <label class="row">
-          <span>Speak replies on this PC</span>
-          <span class="spacer"></span>
-          <input id="ob-voice-on" type="checkbox">
-        </label>
-        <div id="ob-voice-note" class="caption">You can test or download offline speech models anytime in Settings &gt; Voice.</div>
-      </div>
-    </section>
-
-    <section id="step-practice" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
-      <div class="stage">
-        <div class="headline">Try the scripted Demo flow</div>
-        <div id="guide-stage-text" class="muted">Orbit runs locally first without touching any real app.</div>
-        <div class="row">
-          <button id="btn-run-guide" class="btn btn-primary" type="button">Run Demo Preview</button>
-        </div>
-      </div>
-    </section>
-  </main>
+        <p class="caption" id="conn-drive-note" style="margin:0 4px;"></p>
+      </section>
+    </main>
+  </div>
 
   <footer class="ob-footer">
-    <button id="ob-back" class="btn hidden" type="button">Back</button>
-    <button id="ob-skip" class="btn-link" type="button">Skip</button>
-    <span class="spacer"></span>
-    <button id="ob-primary" class="btn btn-primary" type="button">Continue</button>
+    <div class="ob-footer-inner">
+      <button id="ob-back" class="btn hidden" type="button">Back</button>
+      <span class="spacer"></span>
+      <button id="ob-primary" class="btn btn-primary ob-primary" type="button">Continue</button>
+    </div>
   </footer>
 
   <script src="common.js"></script>

@@ -98,6 +98,12 @@ class OpenAICompatibleProvider:
             if "error" in ev:
                 err = ev["error"]
                 msg = err.get("message", "") if isinstance(err, dict) else str(err)
+                status = err.get("code") if isinstance(err, dict) else None
+                status = status if isinstance(status, int) and 400 <= status < 600 else None
+                if status is not None:
+                    from ._http import http_error
+
+                    raise http_error(status, self.vendor, redact(msg)[:200].encode())
                 raise ProviderError(f"{self.vendor} error: {redact(msg)[:200]}")
             for choice in ev.get("choices") or []:
                 delta = choice.get("delta") or {}
@@ -127,7 +133,8 @@ class OpenAICompatibleProvider:
             )
             raise ProviderError(
                 f"{self.vendor} model {self.model}: {why} "
-                f"(finish_reason={finish_reason}). Raise max_tokens or pick another model in Settings > Models."
+                f"(finish_reason={finish_reason}). Raise max_tokens or pick another model in Settings > Models.",
+                code="empty_reply",
             )
 
 

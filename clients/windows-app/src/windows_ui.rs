@@ -59,6 +59,9 @@ mod imp {
         HKEY, HKEY_CURRENT_USER, KEY_READ, RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
     };
     use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    };
     use windows::Win32::UI::HiDpi::GetDpiForWindow;
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetWindowLongPtrW,
@@ -195,6 +198,44 @@ mod imp {
 
         pub fn show_centered(&self) {
             unsafe {
+                // Actually center in the monitor work area (was: show at
+                // wherever CreateWindowExW left it, 100,100).
+                if let Some(work) = work_area(self.hwnd) {
+                    let mut rc = windows::Win32::Foundation::RECT::default();
+                    if windows::Win32::UI::WindowsAndMessaging::GetWindowRect(self.hwnd, &mut rc)
+                        .is_ok()
+                    {
+                        let w = (rc.right - rc.left).min(work.right - work.left);
+                        let h = (rc.bottom - rc.top).min(work.bottom - work.top);
+                        let x = work.left + ((work.right - work.left - w) / 2).max(0);
+                        let y = work.top + ((work.bottom - work.top - h) / 2).max(0);
+                        let _ = SetWindowPos(self.hwnd, None, x, y, w, h, Default::default());
+                    }
+                }
+                let _ = ShowWindow(self.hwnd, SW_SHOWNORMAL);
+                let _ = SetForegroundWindow(self.hwnd);
+                if let Some(wv) = self.webview_ref() {
+                    wv.set_visible(true);
+                    wv.resize_to_parent(self.hwnd);
+                }
+            }
+        }
+
+        /// Full-window show filling the monitor work area (first-run
+        /// onboarding must be unmissable on first launch, not a tray popover).
+        pub fn show_full(&self) {
+            unsafe {
+                if let Some(work) = work_area(self.hwnd) {
+                    let _ = SetWindowPos(
+                        self.hwnd,
+                        None,
+                        work.left,
+                        work.top,
+                        work.right - work.left,
+                        work.bottom - work.top,
+                        Default::default(),
+                    );
+                }
                 let _ = ShowWindow(self.hwnd, SW_SHOWNORMAL);
                 let _ = SetForegroundWindow(self.hwnd);
                 if let Some(wv) = self.webview_ref() {
@@ -314,6 +355,20 @@ mod imp {
         unsafe {
             let affinity = if allow { WDA_NONE } else { WDA_EXCLUDEFROMCAPTURE };
             let _ = SetWindowDisplayAffinity(hwnd, affinity);
+        }
+    }
+
+    fn work_area(hwnd: HWND) -> Option<windows::Win32::Foundation::RECT> {
+        unsafe {
+            let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            if mon.is_invalid() {
+                return None;
+            }
+            let mut info = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            GetMonitorInfoW(mon, &mut info).as_bool().then_some(info.rcWork)
         }
     }
 

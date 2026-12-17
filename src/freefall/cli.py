@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import TextIO
 
 from . import __version__
-from .config import Config, ConfigError, load_config, split_spec
+from .config import Config, ConfigError, ensure_loopback_no_proxy, load_config, split_spec
 
 DEFAULT_PING_MODELS = {
     "openai": "openai:gpt-6-luna",
@@ -186,13 +186,13 @@ async def _ping(spec: str, cfg: Config) -> tuple[bool, str]:
         t0 = time.perf_counter()
         first = None
         text = ""
-        async for chunk in p.stream([Message("user", "Reply with the single word: ok")], max_tokens=20):
+        async for chunk in p.stream([Message("user", "Reply with the single word: ok")], max_tokens=256):
             if first is None:
                 first = (time.perf_counter() - t0) * 1000
             text += chunk
         total = (time.perf_counter() - t0) * 1000
         if not text.strip():
-            return False, "FAIL no text returned within the 20-token ping limit"
+            return False, "FAIL no text returned"
         return True, f"ok  first token {first or 0:.0f} ms, total {total:.0f} ms, reply {text.strip()[:20]!r}"
     except Exception as exc:
         return False, f"FAIL {type(exc).__name__}: {str(exc)[:160]}"
@@ -231,25 +231,28 @@ def _local_server_status(r, url: str) -> str:
 async def _local_servers(cfg: Config, transport=None) -> list[tuple[str, str]]:
     import httpx
 
-    out = []
+    ensure_loopback_no_proxy()  # bracketed [::1] in NO_PROXY crashes httpx
+
     # Loopback servers skip HTTP(S)_PROXY: a proxy cannot reach this Mac's localhost.
     async with (
         httpx.AsyncClient(timeout=0.5, trust_env=False, transport=transport) as local_c,
         httpx.AsyncClient(timeout=0.5, transport=transport) as remote_c,
     ):
-        for vendor in ("ollama", "lmstudio", "vllm"):
+
+        async def probe(vendor: str) -> tuple[str, str]:
             try:
                 url = cfg.base_url(vendor)
             except ValueError as exc:
-                out.append((vendor, f"misconfigured: {exc}"))
-                continue
+                return vendor, f"misconfigured: {exc}"
             c = local_c if _is_loopback(url) else remote_c
             try:
                 r = await c.get(f"{url}/models")
-                out.append((vendor, _local_server_status(r, url)))
+                return vendor, _local_server_status(r, url)
             except Exception:
-                out.append((vendor, f"not running ({url})"))
-    return out
+                return vendor, f"not running ({url})"
+
+        # At once: three dead servers cost one 0.5 s timeout, not three.
+        return list(await asyncio.gather(*(probe(v) for v in ("ollama", "lmstudio", "vllm"))))
 
 
 LOCAL_SERVERS = {
@@ -453,6 +456,14 @@ def doctor_fixes(
 def doctor_notes(cfg: Config) -> list[str]:
     """Things that work but could be better. Not problems."""
     notes = []
+    from .providers import VENDORS
+
+    _vendor, _model = split_spec(cfg.provider)
+    if _vendor not in VENDORS or (not _model and _vendor not in ("fake", "chatgpt", "codex")):
+        notes.append(
+            f"model {cfg.provider!r} is not a usable provider:model spec: tasks will fail "
+            "until a model is picked in Settings > Models"
+        )
     if not _vendor_has_key(cfg, cfg.decider):
         notes.append(
             f"The safety checker {cfg.decider} has no key, so Freefall uses the offline 'local' checker. "
@@ -577,6 +588,20 @@ def _port_open(host: str, port: int) -> bool:
 
 def cmd_doctor(args) -> int:
     cfg = _config_from_args(args)
+    if getattr(args, "check_provider", False):
+        # The app's connection test: one tiny real request, structured
+        # result (connection.py). Spawned with the brain's environment, so
+        # the key it tests is the key the brain would use. Exit 0 = replied.
+        from .connection import check_provider
+
+        result = asyncio.run(check_provider(cfg, getattr(args, "provider", None) or cfg.provider))
+        if getattr(args, "json", False):
+            print(json.dumps(result, ensure_ascii=True))
+        else:
+            print(result["plain_reason"])
+            if result["model_reply"]:
+                print(f"Reply: {result['model_reply']!r}")
+        return 0 if result["ok"] else 1
     print(f"freefall {__version__} doctor\n")
     print("Permissions (granted to the app that runs this terminal):")
     perms = _perm_checks()
@@ -629,8 +654,11 @@ def cmd_doctor(args) -> int:
     if args.ping:
         print("\nPing (tiny text requests, provider charges may apply):")
         specs = args.ping_spec or _ping_specs(cfg)
-        for spec in specs:
-            ok, message = asyncio.run(_ping(spec, cfg))
+
+        async def pings():
+            return await asyncio.gather(*(_ping(spec, cfg) for spec in specs))
+
+        for spec, (ok, message) in zip(specs, asyncio.run(pings())):
             print(f"  {spec:<40} {message}")
             if not ok:
                 failed_pings.append(spec)
@@ -1212,6 +1240,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     d = sub.add_parser("doctor", help="check permissions, keys and providers")
     common(d)
+    d.add_argument("--provider", help="provider spec to check (default: the configured one)")
+    d.add_argument(
+        "--check-provider",
+        action="store_true",
+        help="connection test only: one tiny real request to the selected provider, plain result, exit 0/1",
+    )
+    d.add_argument("--json", action="store_true", help="with --check-provider: one JSON object (the app reads it)")
     d.add_argument("--ping", action="store_true", help="send a tiny request to each provider with a key")
     d.add_argument("--ping-spec", action="append", help="provider spec to ping (repeatable)")
     d.add_argument("--stt", help="check this speech-to-text spec instead of the configured one (e.g. whisper-local)")
@@ -1402,6 +1437,14 @@ def _notes_json(args, cfg, store) -> int:
 def serve_notes(cfg: Config) -> list[str]:
     """Adjust cfg for an unattended brain and say what changed, in plain words."""
     notes = []
+    from .providers import VENDORS
+
+    _vendor, _model = split_spec(cfg.provider)
+    if _vendor not in VENDORS or (not _model and _vendor not in ("fake", "chatgpt", "codex")):
+        notes.append(
+            f"model {cfg.provider!r} is not a usable provider:model spec: tasks will fail "
+            "until a model is picked in Settings > Models"
+        )
     if not _vendor_has_key(cfg, cfg.decider):
         notes.append(f"safety checker {cfg.decider} has no key, using the offline 'local' checker")
         cfg.decider = "local"
@@ -1450,10 +1493,15 @@ def serve_notes(cfg: Config) -> list[str]:
         # e.g. OpenRouter planner + default OpenAI speech-to-text with no
         # OpenAI key: typed tasks work, push-to-talk cannot. Say so at
         # startup instead of failing silently on first talk press.
+        extra = (
+            " An OpenRouter key does not cover voice: OpenRouter has no speech-to-text here."
+            if _key_vendor(cfg.provider) == "openrouter"
+            else ""
+        )
         notes.append(
             f"speech-to-text {cfg.stt} has no key: push-to-talk will not work "
             "until that key is saved or local voice is turned on in Settings; "
-            "typed tasks still work"
+            f"typed tasks still work.{extra}"
         )
     return notes
 
@@ -1534,10 +1582,6 @@ def cmd_serve(args):
         except PointerError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
-    print(
-        f"brain listening on ws://{args.host}:{args.port}/v1/session (provider={cfg.provider} decider={cfg.decider})",
-        flush=True,
-    )
     try:
         asyncio.run(serve(args.host, args.port, cfg))
     except OSError as exc:
@@ -1617,6 +1661,7 @@ def cmd_mcp(args):
 
 
 def main(argv: list[str] | None = None) -> int:
+    ensure_loopback_no_proxy()
     args = build_parser().parse_args(argv)
     try:
         return int(args.func(args) or 0)

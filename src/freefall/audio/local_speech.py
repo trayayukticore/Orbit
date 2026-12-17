@@ -240,6 +240,10 @@ def install(
         raise LocalSpeechError(f"Cannot create the speech model folder: {exc.strerror or exc}") from exc
     total = sum(size for _, size, _ in model.files.values())
     done = 0
+    if http is None:
+        from ..config import ensure_loopback_no_proxy
+
+        ensure_loopback_no_proxy()  # bracketed [::1] in NO_PROXY crashes httpx
     client = http or httpx.Client(follow_redirects=True, timeout=httpx.Timeout(30.0))
     try:
         for name, (remote, size, sha) in model.files.items():

@@ -682,6 +682,26 @@ pub mod brain_launch {
         out
     }
 
+    /// True when a brain's self-reported provider spec (`session.created`)
+    /// matches what this app would launch. A mismatch means a stale brain
+    /// from an earlier run/provider is holding the port and must not be
+    /// silently adopted (its key environment is not ours). `None` (old
+    /// brain that does not report) is accepted.
+    pub fn provider_spec_matches(reported: Option<&str>, expected_spec: &str) -> bool {
+        let Some(reported) = reported.map(str::trim).filter(|r| !r.is_empty()) else {
+            return true;
+        };
+        let (rv, rm) = reported.split_once(':').unwrap_or((reported, ""));
+        let (ev, em) = expected_spec.split_once(':').unwrap_or((expected_spec, ""));
+        rv.eq_ignore_ascii_case(ev) && (rm.is_empty() || rm == em)
+    }
+
+    pub fn stale_brain_note(reported: &str, expected_spec: &str, brain_url: &str) -> String {
+        format!(
+            "A brain from an earlier run is already listening at {brain_url} using {reported}, but Orbit is set to {expected_spec}. Quit that brain (or the old Orbit), then press Retry so Orbit starts its own with your saved key."
+        )
+    }
+
     pub fn explain_failure(log_tail: &str, port: u16, bundled: bool) -> String {
         let t = log_tail;
         if bundled
@@ -892,6 +912,161 @@ pub mod key_check {
             Some(402 | 429) => Verdict::Limited,
             _ => Verdict::Unreachable,
         }
+    }
+
+    /// Plain-language result of a real provider HTTPS check, distinguishing
+    /// the failures a first-run user actually hits. `None` = no HTTP reply
+    /// at all (offline, DNS, timeout, TLS).
+    pub fn plain_message(status: Option<u16>, provider: &str) -> (Verdict, String) {
+        let v = verdict(status);
+        let msg = match status {
+            Some(200..=299) => format!("Connected to {provider}. Your key works."),
+            Some(401 | 403) => format!(
+                "{provider} refused this key (HTTP {}). Check you pasted the whole key, then test again.",
+                status.unwrap()
+            ),
+            Some(402) => format!(
+                "{provider} says this account is out of credit (HTTP 402). Add credit, or pick a free model."
+            ),
+            Some(429) => format!(
+                "{provider} is rate-limiting this key right now (HTTP 429). Wait a minute and test again."
+            ),
+            Some(400) => format!("{provider} rejected the request (HTTP 400). Check the model name and key."),
+            Some(404) => format!("{provider} could not find that model or endpoint (HTTP 404). Check the model name."),
+            Some(code @ 500..=599) => {
+                format!("{provider} had a server error (HTTP {code}). Try again in a few minutes.")
+            }
+            Some(code) => format!("{provider} answered HTTP {code}. Try again, or check the key in Settings."),
+            None => "No internet connection reached the provider. Check your connection, then test again.".to_string(),
+        };
+        (v, msg)
+    }
+
+    /// A real one-shot model-reply request (Step 3 "model reply" check).
+    /// Headers carry the key; callers must not log them.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct TestRequest {
+        pub host: &'static str,
+        pub path: String,
+        pub headers: String,
+        pub body: String,
+    }
+
+    /// Builds the smallest chat request that proves the model answers.
+    /// `None` for providers with no HTTPS key endpoint (Demo/Local/ChatGPT).
+    pub fn test_request(provider: &str, model: &str, key: &str) -> Option<TestRequest> {
+        let k = key.trim();
+        let m = model.trim();
+        if k.is_empty() || m.is_empty() {
+            return None;
+        }
+        // Reasoning/free models can spend the whole budget thinking and
+        // return empty content; give the ping real headroom.
+        let max_tokens = if m.ends_with(":free") { 1024 } else { 64 };
+        let chat_body = serde_json::json!({
+            "model": m,
+            "messages": [{"role": "user", "content": "Reply with the single word OK."}],
+            "max_tokens": max_tokens,
+        })
+        .to_string();
+        let bearer = format!("Authorization: Bearer {k}\r\nContent-Type: application/json\r\n");
+        match provider {
+            "OpenRouter" => Some(TestRequest {
+                host: "openrouter.ai",
+                path: "/api/v1/chat/completions".into(),
+                headers: bearer,
+                body: chat_body,
+            }),
+            "OpenAI" => Some(TestRequest {
+                host: "api.openai.com",
+                path: "/v1/chat/completions".into(),
+                headers: bearer,
+                body: chat_body,
+            }),
+            "DeepSeek" => Some(TestRequest {
+                host: "api.deepseek.com",
+                path: "/chat/completions".into(),
+                headers: bearer,
+                body: chat_body,
+            }),
+            "Anthropic" => Some(TestRequest {
+                host: "api.anthropic.com",
+                path: "/v1/messages".into(),
+                headers: format!(
+                    "x-api-key: {k}\r\nanthropic-version: 2023-06-01\r\nContent-Type: application/json\r\n"
+                ),
+                body: serde_json::json!({
+                    "model": m,
+                    "max_tokens": 64,
+                    "messages": [{"role": "user", "content": "Reply with the single word OK."}],
+                })
+                .to_string(),
+            }),
+            "Gemini" => Some(TestRequest {
+                host: "generativelanguage.googleapis.com",
+                path: format!("/v1beta/models/{m}:generateContent"),
+                headers: format!("x-goog-api-key: {k}\r\nContent-Type: application/json\r\n"),
+                body: serde_json::json!({
+                    "contents": [{"parts": [{"text": "Reply with the single word OK."}]}],
+                    "generationConfig": {"maxOutputTokens": 64},
+                })
+                .to_string(),
+            }),
+            _ => None,
+        }
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum ReplyOutcome {
+        Replied,
+        EmptyReply,
+        Failed,
+    }
+
+    /// Classifies a model-reply HTTP result without echoing provider bodies
+    /// (which can contain account detail) into the UI.
+    pub fn classify_reply(status: Option<u16>, body: &str, provider: &str) -> (ReplyOutcome, String) {
+        match status {
+            Some(200..=299) => {
+                let has_text = serde_json::from_str::<serde_json::Value>(body)
+                    .map(|v| reply_text_present(&v))
+                    .unwrap_or(false);
+                if has_text {
+                    (ReplyOutcome::Replied, "The model replied. You are connected.".into())
+                } else {
+                    (
+                        ReplyOutcome::EmptyReply,
+                        "The model answered but sent no text (reasoning models do this). Your key and connection work; try the check again.".into(),
+                    )
+                }
+            }
+            other => {
+                let (_, msg) = plain_message(other, provider);
+                (ReplyOutcome::Failed, msg)
+            }
+        }
+    }
+
+    fn reply_text_present(v: &serde_json::Value) -> bool {
+        // OpenAI-compatible: choices[0].message.content (string or parts)
+        if let Some(c) = v.pointer("/choices/0/message/content") {
+            match c {
+                serde_json::Value::String(s) => return !s.trim().is_empty(),
+                serde_json::Value::Array(parts) => {
+                    return parts.iter().any(|p| {
+                        p.get("text").and_then(|t| t.as_str()).is_some_and(|t| !t.trim().is_empty())
+                    });
+                }
+                _ => {}
+            }
+        }
+        // Anthropic: content[0].text ; Gemini: candidates[0].content.parts[0].text
+        for ptr in ["/content/0/text", "/candidates/0/content/parts/0/text"] {
+            if v.pointer(ptr).and_then(|t| t.as_str()).is_some_and(|t| !t.trim().is_empty()) {
+                return true;
+            }
+        }
+        false
     }
 }
 
@@ -1545,9 +1720,11 @@ mod tests {
             brain_launch::effective_mode(AppMode::Guide, "Demo", false),
             AppMode::Guide
         );
+        // d197616: Drive without consent downgrades to DryRun, never
+        // Background (its input path reads as "does nothing" full-screen).
         assert_eq!(
             brain_launch::effective_mode(AppMode::Drive, "OpenAI", false),
-            AppMode::Background
+            AppMode::DryRun
         );
         assert_eq!(
             brain_launch::effective_mode(AppMode::Drive, "OpenAI", true),
@@ -1668,5 +1845,51 @@ mod tests {
         assert_eq!(m.tasks.len(), 1);
         assert_eq!(m.preferences.len(), 1);
         assert!(m.context().contains("Always reply concisely"));
+    }
+
+    #[test]
+    fn key_check_plain_messages_distinguish_401_402_and_offline() {
+        assert_eq!(key_check::plain_message(Some(200), "OpenRouter").0, key_check::Verdict::Valid);
+        let (v, m) = key_check::plain_message(Some(401), "OpenRouter");
+        assert_eq!(v, key_check::Verdict::Refused);
+        assert!(m.contains("401") && m.contains("refused"));
+        let (v, m) = key_check::plain_message(Some(402), "OpenRouter");
+        assert_eq!(v, key_check::Verdict::Limited);
+        assert!(m.contains("out of credit"));
+        let (v, m) = key_check::plain_message(None, "OpenRouter");
+        assert_eq!(v, key_check::Verdict::Unreachable);
+        assert!(m.contains("No internet"));
+    }
+
+    #[test]
+    fn model_reply_request_and_classification() {
+        let req = key_check::test_request("OpenRouter", "nvidia/nemotron-3.5-super-vl:free", "sk-test")
+            .expect("openrouter request");
+        assert_eq!(req.host, "openrouter.ai");
+        assert!(req.body.contains("1024"), "free reasoning model needs token headroom");
+        assert!(key_check::test_request("Demo", "demo", "x").is_none());
+        assert!(key_check::test_request("OpenRouter", "m", "  ").is_none());
+
+        let ok = r#"{"choices":[{"message":{"content":"OK"}}]}"#;
+        assert_eq!(key_check::classify_reply(Some(200), ok, "OpenRouter").0, key_check::ReplyOutcome::Replied);
+        let empty = r#"{"choices":[{"message":{"content":""}}]}"#;
+        assert_eq!(key_check::classify_reply(Some(200), empty, "OpenRouter").0, key_check::ReplyOutcome::EmptyReply);
+        assert_eq!(key_check::classify_reply(Some(402), "{}", "OpenRouter").0, key_check::ReplyOutcome::Failed);
+        let gem = r#"{"candidates":[{"content":{"parts":[{"text":"OK"}]}}]}"#;
+        assert_eq!(key_check::classify_reply(Some(200), gem, "Gemini").0, key_check::ReplyOutcome::Replied);
+    }
+
+    #[test]
+    fn stale_brain_provider_spec_mismatch_is_detected() {
+        let expected = brain_launch::spec("OpenRouter", "nvidia/nemotron-3.5-super-vl:free");
+        assert!(brain_launch::provider_spec_matches(Some(&expected), &expected));
+        assert!(brain_launch::provider_spec_matches(None, &expected));
+        assert!(!brain_launch::provider_spec_matches(Some("openai:gpt-6-luna"), &expected));
+        assert!(!brain_launch::provider_spec_matches(
+            Some("openrouter:google/gemini-3.1-flash-lite"),
+            &expected
+        ));
+        assert!(brain_launch::stale_brain_note("openai:gpt-6-luna", &expected, "ws://127.0.0.1:8765/v1/session")
+            .contains("Retry"));
     }
 }

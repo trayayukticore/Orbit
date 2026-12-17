@@ -456,7 +456,9 @@ class Session:
             await self.emit("error", code="audio", message=str(exc))
         except Exception as exc:
             self.last_error = f"{type(exc).__name__}: {exc}"[:300]  # local only, for logs and benches
-            await self.emit("error", code="audio", message="Cannot transcribe or start task")
+            # The plain reason (no internet, key rejected, local server down)
+            # beats a bare "cannot transcribe": it is already key-scrubbed.
+            await self.emit("error", code="audio", message=redact(str(exc))[:240] or "Cannot transcribe or start task")
 
     async def receive(self, msg):
         if isinstance(msg, bytes):

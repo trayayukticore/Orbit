@@ -232,7 +232,9 @@ def test_serve_treats_off_and_none_pointer_as_disabled(monkeypatch, capsys):
         args = build_parser().parse_args(["serve", "--provider", "fake:demo", "--decider", "local", "--pointer", value])
         assert args.func(args) in (None, 0)
     captured = capsys.readouterr()
-    assert "unknown pointer" not in captured.err and captured.out.count("brain listening on") == 2
+    # "brain listening" is printed by server.serve after the bind succeeds
+    # (mocked here), never before it: a failed bind must not look ready.
+    assert "unknown pointer" not in captured.err and "brain listening on" not in captured.out
 
 
 def test_demo_script_is_valid_and_harmless():
