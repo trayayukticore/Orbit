@@ -1474,7 +1474,16 @@ def exit_with_app(stdin=None) -> None:
     import signal
     import threading
 
-    stream = stdin or sys.stdin.buffer
+    if stdin is None:
+        # Windowed launch (the Windows app spawns the brain with
+        # CREATE_NO_WINDOW and an invalid stdin handle): sys.stdin is None,
+        # so there is no pipe to watch. The app's job object
+        # (KILL_ON_JOB_CLOSE) still ends the brain with the app.
+        if sys.stdin is None:
+            return
+        stream = sys.stdin.buffer
+    else:
+        stream = stdin
 
     def watch():
         try:

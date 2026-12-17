@@ -206,6 +206,16 @@ def test_brain_exits_when_the_app_closes_its_stdin(monkeypatch):
     assert fired.wait(2)
 
 
+def test_exit_with_app_survives_windowed_launch_without_stdin(monkeypatch):
+    # The Windows app spawns the brain with CREATE_NO_WINDOW and an invalid
+    # stdin handle, so sys.stdin is None. Watching it must not crash the
+    # brain at startup ('NoneType' object has no attribute 'buffer').
+    import sys
+
+    monkeypatch.setattr(sys, "stdin", None)
+    exit_with_app()  # returns quietly; the job object ends the brain
+
+
 def test_serve_parser_accepts_provider_flags():
     args = build_parser().parse_args(["serve", "--port", "9999", "--provider", "fake:demo", "--decider", "local"])
     assert args.port == 9999 and args.provider == "fake:demo"
