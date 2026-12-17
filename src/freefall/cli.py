@@ -20,7 +20,7 @@ DEFAULT_PING_MODELS = {
     "openai": "openai:gpt-6-luna",
     "anthropic": "anthropic:claude-haiku-5-5",
     "gemini": "gemini:gemini-3.1-flash-lite",
-    "openrouter": "openrouter:google/gemini-3.1-flash-lite",
+    "openrouter": "openrouter:nvidia/nemotron-3.5-super-vl:free",
     "deepseek": "deepseek:deepseek-flash",
 }
 

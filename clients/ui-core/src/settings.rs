@@ -322,7 +322,7 @@ pub mod brain_launch {
             name: "OpenRouter",
             vendor: "openrouter",
             key_account: Some("OPENROUTER_API_KEY"),
-            default_model: "google/gemini-3.1-flash-lite",
+            default_model: "nvidia/nemotron-3.5-super-vl:free",
             key_hint: "One key for many models: openrouter.ai/keys",
         },
         Provider {

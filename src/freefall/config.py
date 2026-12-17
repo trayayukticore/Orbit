@@ -160,7 +160,7 @@ def check_base_url(vendor: str, url: str) -> None:
 
 @dataclass
 class Config:
-    provider: str = "openrouter:google/gemini-3.1-flash-lite"
+    provider: str = "openrouter:nvidia/nemotron-3.5-super-vl:free"
     decider: str = "openai:gpt-6-luna"
     dry_run: bool = True
 

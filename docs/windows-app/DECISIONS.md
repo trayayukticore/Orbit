@@ -27,7 +27,7 @@ This document records deviations between the master build specification and the 
 
 5. **Provider defaults & Live provider defaults**
    - **Repo ground truth (`app/Sources/FreefallCore/BrainLaunch.swift` & `Protocol.swift`):**
-     - `OpenRouter`: `openrouter` / `OPENROUTER_API_KEY` / `google/gemini-3.1-flash-lite`
+     - `OpenRouter`: `openrouter` / `OPENROUTER_API_KEY` / `nvidia/nemotron-3.5-super-vl:free`
      - `OpenAI`: `openai` / `OPENAI_API_KEY` / `gpt-6-luna`
      - `Anthropic`: `anthropic` / `ANTHROPIC_API_KEY` / `claude-haiku-5-5`
      - `Gemini`: `gemini` / `GEMINI_API_KEY` / `gemini-3.1-flash-lite`
