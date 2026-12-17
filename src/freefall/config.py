@@ -141,6 +141,14 @@ def ensure_loopback_no_proxy(env=None) -> None:
     is configured, so a plain environment stays untouched."""
     env = os.environ if env is None else env
     if not any(env.get(name) for name in PROXY_ENVS):
+        # Still repair bracketed IPv6 entries: httpx raises InvalidURL on
+        # "[::1]" in NO_PROXY even when no proxy is configured.
+        for name in ("NO_PROXY", "no_proxy"):
+            value = env.get(name)
+            if value and "[" in value:
+                env[name] = ",".join(
+                    e.strip().strip("[]") if e.strip().startswith("[") else e.strip()
+                    for e in value.split(",") if e.strip())
         return
     for name in ("NO_PROXY", "no_proxy"):
         # Bracketed IPv6 ("[::1]", as some tools write it) makes httpx raise

@@ -20,6 +20,15 @@ from pathlib import Path
 from websockets.asyncio.server import serve as listen
 from websockets.exceptions import ConnectionClosed, InvalidMessage, InvalidUpgrade
 
+def __getattr__(name):
+    # Lazy re-export: freefall.mcp and tests do `from ..server import
+    # Session`; importing .session eagerly would slow the port bind.
+    if name == "Session":
+        from .session import Session
+        return Session
+    raise AttributeError(name)
+
+
 # .session (and its PIL/brain/provider stack) is imported lazily in
 # Hub.websocket / warmed after the bind in serve(): listening on the port
 # must not wait for imports the first session needs.

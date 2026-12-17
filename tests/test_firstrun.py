@@ -218,6 +218,19 @@ def test_exit_with_app_survives_windowed_launch_without_stdin(monkeypatch):
     exit_with_app()  # returns quietly; the job object ends the brain
 
 
+def test_exit_with_app_ignores_devnull_stdin(monkeypatch):
+    # The Windows app gives the brain the NUL device as stdin. Reading NUL
+    # returns EOF instantly; watching it killed the brain at startup.
+    import os
+    import signal
+    import threading
+
+    fired = threading.Event()
+    monkeypatch.setattr(os, "kill", lambda pid, sig: fired.set() if sig == signal.SIGTERM else None)
+    exit_with_app(open(os.devnull, "rb"))
+    assert not fired.wait(0.5)
+
+
 def test_serve_parser_accepts_provider_flags():
     args = build_parser().parse_args(["serve", "--port", "9999", "--provider", "fake:demo", "--decider", "local"])
     assert args.port == 9999 and args.provider == "fake:demo"

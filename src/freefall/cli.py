@@ -1533,20 +1533,33 @@ def exit_with_app(stdin=None) -> None:
 
     if stdin is None:
         # Windowed launch (the Windows app spawns the brain with
-        # CREATE_NO_WINDOW and an invalid stdin handle): sys.stdin is None,
-        # so there is no pipe to watch. The app's job object
-        # (KILL_ON_JOB_CLOSE) still ends the brain with the app.
+        # CREATE_NO_WINDOW): stdin may be None (invalid handle) or the NUL
+        # device. Neither is a pipe the app holds open, so there is nothing
+        # to watch -- and watching NUL is fatal: reading it returns EOF
+        # instantly, which would kill the brain at startup. The app's job
+        # object (KILL_ON_JOB_CLOSE) still ends the brain with the app.
         if sys.stdin is None:
             return
         stream = sys.stdin.buffer
     else:
         stream = stdin
 
+    # Only a pipe held open by the app signals "app died" via EOF. A
+    # character device (NUL, /dev/null, a console) must never be watched.
+    import stat as _stat
+    try:
+        mode = os.fstat(stream.fileno()).st_mode
+    except (OSError, ValueError, AttributeError):
+        return
+    if not _stat.S_ISFIFO(mode):
+        return
+    fd = stream.fileno()
+
     def watch():
         try:
-            while stream.read(4096):
+            while os.read(fd, 4096):
                 pass
-        except (OSError, ValueError):
+        except OSError:
             pass
         os.kill(os.getpid(), signal.SIGTERM)
 
