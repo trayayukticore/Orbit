@@ -58,7 +58,9 @@ fn fuzz_parsers_never_panic_on_adversarial_and_random_inputs() {
         let res = parse_draw_line(sample, Some(1280), Some(720), |x, y| {
             (0..1280).contains(&x) && (0..720).contains(&y)
         });
-        assert!(!matches!(res, DrawParseResult::Command(freefall_ui_core::draw::DrawCommand::Draw(ref s)) if s.text.as_deref().unwrap_or("").to_ascii_lowercase().contains("password")));
+        assert!(
+            !matches!(res, DrawParseResult::Command(freefall_ui_core::draw::DrawCommand::Draw(ref s)) if s.text.as_deref().unwrap_or("").to_ascii_lowercase().contains("password"))
+        );
         let _ = parse_message(sample);
         let _ = BrainEvent::parse(sample);
     }
@@ -115,11 +117,20 @@ fn soak_task_loop_preserves_bounds_and_safety_invariants() {
         let _ = gate.gate_frame(&frame, 1280, 720, 1280 * 4, t, Some(t - 1.0));
 
         buddy.set_state(BuddyState::Working, Some(format!("Step {cycle}")), t);
-        buddy.fly(Point::new(((cycle * 37) % 1200) as f64, ((cycle * 23) % 700) as f64), t, true);
+        buddy.fly(
+            Point::new(((cycle * 37) % 1200) as f64, ((cycle * 23) % 700) as f64),
+            t,
+            true,
+        );
         let out = buddy.advance(Point::new(100.0, 100.0), t + 0.016);
         let _ = out;
 
-        let line = format!("box {} {} 60 40 @b_{}", (cycle * 13) % 900, (cycle * 7) % 500, cycle % 40);
+        let line = format!(
+            "box {} {} 60 40 @b_{}",
+            (cycle * 13) % 900,
+            (cycle * 7) % 500,
+            cycle % 40
+        );
         match draws.handle_command(&format!("c_{cycle}"), &line, Some(mapping), None, t, None) {
             DrawOutcome::Updated { .. } => {}
             DrawOutcome::Rejected(e) => panic!("unexpected reject at {cycle}: {e}"),

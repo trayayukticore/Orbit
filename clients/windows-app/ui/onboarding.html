@@ -1,73 +1,73 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <title>Welcome to Orbit</title>
   <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="app.css">
-  <style>
-    body { background: var(--surface); height: 100vh; display: flex; flex-direction: column; }
-    .ob-main { flex: 1; padding: 28px 36px; display: flex; flex-direction: column; gap: 16px; overflow: auto; }
-    .ob-footer { padding: 14px 36px; border-top: 1px solid var(--hairline); display: flex; align-items: center; gap: 10px; background: var(--surface-sunken); }
-    .perm-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--hairline); border-radius: var(--radius-card); }
-    .stage { border-radius: var(--radius-card); border: 1px solid var(--hairline-strong); background: var(--surface-sunken); padding: 16px; min-height: 150px; display: flex; flex-direction: column; gap: 10px; }
-  </style>
 </head>
-<body>
+<body class="page-surface page-onboarding">
   <main class="ob-main" aria-label="Orbit onboarding">
-    <div class="row" style="gap:10px;">
-      <img class="mark-logo" style="width:28px;height:28px;" src="orbit-logo.png" alt="" aria-hidden="true">
+    <div class="row gap-10">
+      <img class="mark-logo-lg" src="orbit-logo.png" alt="" aria-hidden="true">
+      <div class="flex-1">
+        <div class="headline">Orbit</div>
+        <div class="caption">Powered by Traya Yukti Core</div>
+      </div>
       <span class="caption" id="ob-progress">Step 1 of 5</span>
     </div>
-    <h1 id="ob-title" class="display">Pick your model</h1>
-    <p id="ob-subtitle" class="muted" style="margin:0;"></p>
+    <h1 id="ob-title" class="display">Welcome to Orbit</h1>
+    <p id="ob-subtitle" class="muted no-margin">Control your desktop with your voice.</p>
 
-    <section id="step-agent" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
-      <div class="card">
-        <div class="row" style="margin-bottom:8px;">
+    <section id="step-agent" class="stack-lg hidden">
+      <div class="card stack">
+        <div class="row">
           <label for="ob-provider" class="headline">Provider</label>
           <span class="spacer"></span>
-          <select id="ob-provider" class="field-input" style="width:220px;"></select>
+          <select id="ob-provider" class="field-input w-220"></select>
         </div>
         <div class="row">
           <label for="ob-key" class="headline">API key</label>
           <span class="spacer"></span>
-          <input id="ob-key" type="password" class="field-input mono" style="width:220px;" placeholder="Saved only in Credential Manager">
-          <button id="ob-save-key" type="button" class="btn">Save key</button>
+          <input id="ob-key" type="password" class="field-input mono w-220" placeholder="Saved only in Credential Manager">
+          <button id="ob-save-key" type="button" class="btn btn-primary">Save key</button>
         </div>
-        <div id="ob-key-note" class="caption" style="margin-top:8px;"></div>
+        <div id="ob-key-note" class="caption"></div>
       </div>
-      <div class="muted" style="font-size:12px;">Or pick Demo to try a scripted offline run with no key and no network.</div>
+      <div class="row">
+        <button id="ob-try-demo" type="button" class="btn">Try Demo (no key)</button>
+        <span class="muted small-text">Runs locally with a scripted preview and zero network calls.</span>
+      </div>
     </section>
 
-    <section id="step-share" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
+    <section id="step-share" class="stack-lg hidden">
       <div class="card">
-        <p id="ob-disclosure" class="selectable" style="margin:0 0 10px;"></p>
-        <div id="ob-private-row" class="row hidden" style="margin-bottom:8px;">
+        <p id="ob-disclosure" class="selectable no-margin mb-8"></p>
+        <div id="ob-private-row" class="row hidden mb-8">
           <label for="ob-private-app" class="muted">App to share</label>
-          <select id="ob-private-app" class="field-input" style="width:220px;"></select>
+          <select id="ob-private-app" class="field-input w-220"></select>
         </div>
         <button id="ob-toggle-private" type="button" class="btn-link">Use Private mode instead</button>
       </div>
     </section>
 
-    <section id="step-permissions" class="hidden" style="display:flex;flex-direction:column;gap:10px;">
+    <section id="step-permissions" class="stack hidden">
       <div class="perm-row">
-        <div style="flex:1;">
+        <div class="flex-1">
           <div class="headline">1. Microphone</div>
           <div id="perm-mic-state" class="caption">Optional for typed tasks; needed for push-to-talk.</div>
         </div>
         <button id="btn-open-mic-settings" class="btn" type="button">Microphone settings</button>
       </div>
       <div class="perm-row">
-        <div style="flex:1;">
+        <div class="flex-1">
           <div class="headline">2. Test your emergency stop</div>
           <div id="perm-esc-state" class="caption">Press Esc twice within 1 second now. Drive and Background stay locked until it passes once.</div>
         </div>
         <span id="perm-esc-badge" class="keycap">Waiting</span>
       </div>
       <div class="perm-row">
-        <div style="flex:1;">
+        <div class="flex-1">
           <div class="headline">3. Local capture check</div>
           <div id="perm-cap-state" class="caption">Grabs one frame locally (nothing is sent).</div>
         </div>
@@ -79,8 +79,8 @@
       </div>
     </section>
 
-    <section id="step-voice" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
-      <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+    <section id="step-voice" class="stack-lg hidden">
+      <div class="card stack">
         <div class="row">
           <span>Talk shortcut</span>
           <span class="spacer"></span>
@@ -95,7 +95,7 @@
       </div>
     </section>
 
-    <section id="step-practice" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
+    <section id="step-practice" class="stack-lg hidden">
       <div class="stage">
         <div class="headline">Try the scripted Demo flow</div>
         <div id="guide-stage-text" class="muted">Orbit runs locally first without touching any real app.</div>
@@ -110,7 +110,7 @@
     <button id="ob-back" class="btn hidden" type="button">Back</button>
     <button id="ob-skip" class="btn-link" type="button">Skip</button>
     <span class="spacer"></span>
-    <button id="ob-primary" class="btn btn-primary" type="button">Continue</button>
+    <button id="ob-primary" class="btn btn-primary" type="button">Get Started</button>
   </footer>
 
   <script src="common.js"></script>

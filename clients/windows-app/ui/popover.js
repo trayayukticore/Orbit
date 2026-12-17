@@ -1,7 +1,8 @@
 (function () {
   "use strict";
-  const ui = window.FreefallUI;
+  const ui = window.OrbitUI || window.FreefallUI;
   let lastState = null;
+  let holdActive = false;
 
   const MODE_NOTES = {
     "dry-run": "Plans and shows where it would act. Clicks and types nothing.",
@@ -10,32 +11,69 @@
     "guide": "Explains steps and draws pointers on screen without clicking."
   };
 
-  function colorForStatus(status, label) {
-    if (status === "off") return "var(--ink-3)";
-    if (status === "connecting") return "var(--hold)";
-    if (status === "unreachable") return "var(--cutaway)";
+  function applyTheme(app) {
+    const mode = app === "light" || app === "system" ? app : "dark";
+    document.documentElement.setAttribute("data-theme", mode);
+  }
+
+  function dotClassForStatus(status, label) {
+    if (status === "off") return "dot dot-idle";
+    if (status === "connecting") return "dot dot-hold";
+    if (status === "unreachable") return "dot dot-error";
     switch (label) {
       case "listening":
       case "thinking":
       case "working":
-        return "var(--canopy)";
+        return "dot dot-active";
       case "waiting":
       case "paused":
-        return "var(--hold)";
+        return "dot dot-hold";
       case "error":
-        return "var(--cutaway)";
+        return "dot dot-error";
       default:
-        return "var(--landed)";
+        return "dot dot-ready";
+    }
+  }
+
+  function badgeClassForApiState(state) {
+    switch (state) {
+      case "READY":
+      case "AUTHENTICATED":
+      case "MODEL_AVAILABLE":
+        return "badge badge-ready";
+      case "CHECKING":
+        return "badge badge-info";
+      case "INVALID_KEY":
+      case "ACCESS_DENIED":
+      case "MODEL_UNAVAILABLE":
+      case "QUOTA_EXCEEDED":
+        return "badge badge-error";
+      default:
+        return "badge badge-warn";
     }
   }
 
   function render(s) {
     lastState = s;
+    applyTheme(s.appearance);
     if (s.solid) document.body.classList.add("solid");
     else document.body.classList.remove("solid");
 
-    ui.byId("status-dot").style.background = colorForStatus(s.connection, s.buddy_state);
+    ui.byId("status-dot").className = dotClassForStatus(s.connection, s.buddy_state);
     ui.byId("status-text").textContent = s.status_label || "Ready";
+    ui.byId("provider-pill").textContent = s.provider ? (s.model ? (s.provider + " · " + s.model) : s.provider) : "Demo";
+
+    const splashEl = ui.byId("splash-banner");
+    if (splashEl) {
+      splashEl.classList.toggle("hidden", !!s.splash_ready || s.connection === "unreachable");
+    }
+
+    const apiBadge = ui.byId("api-badge");
+    if (apiBadge) {
+      const apiState = s.api_state || "READY";
+      apiBadge.className = badgeClassForApiState(apiState);
+      apiBadge.textContent = apiState.replace(/_/g, " ");
+    }
 
     const brainProb = ui.byId("brain-problem");
     if (s.brain_note && s.connection !== "connected") {
@@ -67,7 +105,7 @@
     ui.byId("talk-keycap").textContent = s.talk_shortcut || "Ctrl+Space";
     const micBtn = ui.byId("btn-talk");
     micBtn.classList.toggle("active", !!s.listening);
-    micBtn.setAttribute("aria-label", s.listening ? "Stop listening" : "Talk");
+    micBtn.setAttribute("aria-label", s.listening ? "Release to stop talking" : "Hold to talk");
 
     const scNotice = ui.byId("shortcut-notice");
     if (s.shortcut_note) {
@@ -89,7 +127,7 @@
     const liveChk = ui.byId("chk-live");
     liveChk.checked = !!s.live;
     liveChk.disabled = !s.live_enabled;
-    ui.byId("live-dot").style.background = s.live ? "var(--canopy)" : "var(--ink-3)";
+    ui.byId("live-dot").className = s.live ? "dot dot-active" : "dot dot-idle";
     ui.byId("live-detail").textContent = s.live
       ? (s.live_detail || "Listening and watching")
       : (s.live_enabled ? "Talk while it watches and acts" : "Available in Preview");
@@ -134,7 +172,7 @@
         const glyph = st.status === "done" ? "✓" : st.status === "failed" ? "✕" : st.status === "waiting" ? "◷" : "•";
         const row = ui.el("div", { class: "step-row" }, [
           ui.el("span", { class: "caption", text: glyph }),
-          ui.el("span", { class: "trunc", text: st.text, style: "flex:1;font-size:12px;" }),
+          ui.el("span", { class: "trunc flex-1 small-text", text: st.text }),
           ui.el("span", { class: "mono muted", text: st.duration_text || "" })
         ]);
         stepsEl.appendChild(row);
@@ -147,14 +185,14 @@
     recEl.innerHTML = "";
     const rec = s.recent || [];
     if (rec.length === 0) {
-      recEl.appendChild(ui.el("div", { class: "muted", text: "Nothing yet. Ask for something above.", style: "font-size:12px;" }));
+      recEl.appendChild(ui.el("div", { class: "muted small-text", text: "Nothing yet. Ask for something above." }));
     } else {
       rec.forEach(function (t) {
         const row = ui.el("div", { class: "task-row" }, [
           ui.el("span", { class: "caption", text: t.landed ? "✓" : "✕" }),
-          ui.el("span", { class: "trunc", text: t.title, style: "flex:1;" }),
+          ui.el("span", { class: "trunc flex-1", text: t.title }),
           ui.el("span", { class: "mono muted", text: t.duration_text || "" }),
-          ui.el("span", { class: "caption", text: t.ago || "", style: "width:34px;text-align:right;" })
+          ui.el("span", { class: "caption w-34-right", text: t.ago || "" })
         ]);
         recEl.appendChild(row);
       });
@@ -174,9 +212,28 @@
     input.value = "";
   });
 
-  ui.byId("btn-talk").addEventListener("click", function () {
-    ui.post("toggle_talk", {});
+  const talkBtn = ui.byId("btn-talk");
+  talkBtn.addEventListener("pointerdown", function (ev) {
+    if (ev.button !== 0) return;
+    ev.preventDefault();
+    holdActive = true;
+    try { talkBtn.setPointerCapture(ev.pointerId); } catch (_) {}
+    ui.post("talk_down", {});
   });
+  function releaseTalk() {
+    if (!holdActive) return;
+    holdActive = false;
+    ui.post("talk_up", {});
+  }
+  talkBtn.addEventListener("pointerup", releaseTalk);
+  talkBtn.addEventListener("pointercancel", releaseTalk);
+  talkBtn.addEventListener("lostpointercapture", releaseTalk);
+  talkBtn.addEventListener("click", function (ev) {
+    if (ev.detail === 0) {
+      ui.post("toggle_talk", {});
+    }
+  });
+
   ui.byId("btn-retry").addEventListener("click", function () { ui.post("retry_connect", {}); });
   ui.byId("btn-accept-offer").addEventListener("click", function () { ui.post("accept_model_offer", {}); });
   ui.byId("btn-other-models").addEventListener("click", function () { ui.post("open_window", { window: "settings", pane: "models" }); });

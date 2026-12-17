@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "freefall"
-version = "0.2.0"
-description = "Open-source, model-agnostic voice-and-screen computer-use agent for macOS, with an experimental Windows CLI"
+version = "0.3.0"
+description = "Orbit (Traya Yukti Core) — Open-source AI-powered desktop voice and screen assistant (Python brain; derived from Freefall)."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"

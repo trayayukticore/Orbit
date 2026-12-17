@@ -63,6 +63,15 @@ pub enum SpeechEngineKind {
     OpenAi,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeAppearance {
+    #[default]
+    Dark,
+    Light,
+    System,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -77,7 +86,12 @@ pub struct Settings {
     pub show_buddy: bool,
     pub follow_cursor: bool,
     pub speed: f64,
+    #[serde(alias = "let_model_see_orbit")]
     pub let_model_see_freefall: bool,
+    pub appearance: ThemeAppearance,
+    pub robot_companion: bool,
+    pub local_endpoint: String,
+    pub local_backend: String,
     pub drawing_on: bool,
     pub drawings_visible: bool,
     pub cursor_speed: BuddySpeed,
@@ -120,6 +134,10 @@ impl Default for Settings {
             follow_cursor: true,
             speed: 0.5,
             let_model_see_freefall: false,
+            appearance: ThemeAppearance::Dark,
+            robot_companion: true,
+            local_endpoint: "http://127.0.0.1:11434/v1".to_string(),
+            local_backend: "ollama".to_string(),
             drawing_on: true,
             drawings_visible: true,
             cursor_speed: BuddySpeed::Normal,
@@ -174,14 +192,7 @@ impl Settings {
         if s.disclosure_recipients.is_empty() && legacy_accepted {
             let voice_local = s.voice_local || !s.speech_model.is_empty();
             let p = brain_launch::provider(&s.provider);
-            let legacy = crate::disclosure::recipients(
-                p.vendor,
-                Some(&s.model),
-                None,
-                false,
-                None,
-                voice_local,
-            );
+            let legacy = crate::disclosure::recipients(p.vendor, Some(&s.model), None, false, None, voice_local);
             let mut consent = Consent::default();
             consent.accept(&legacy);
             s.disclosure_recipients = consent
@@ -196,13 +207,7 @@ impl Settings {
 
 pub mod live_providers {
     pub const APP_DEFAULT: &str = "gemini-live:gemini-4-live";
-    pub const APP_VENDORS: &[&str] = &[
-        "gemini-live",
-        "gemini",
-        "openai-realtime",
-        "realtime",
-        "openai",
-    ];
+    pub const APP_VENDORS: &[&str] = &["gemini-live", "gemini", "openai-realtime", "realtime", "openai"];
 
     pub fn for_app(spec: Option<&str>) -> String {
         let Some(s) = spec else {
@@ -297,6 +302,7 @@ impl SpeechModelState {
 
 pub mod brain_launch {
     use super::{AppMode, LocalSpeechModel};
+    use serde::{Deserialize, Serialize};
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct Provider {
@@ -361,6 +367,20 @@ pub mod brain_launch {
             key_hint: "Runs on this PC with Ollama, no key needed",
         },
         Provider {
+            name: "LM Studio",
+            vendor: "lmstudio",
+            key_account: None,
+            default_model: "qwen2.5-vl-7b-instruct",
+            key_hint: "Local OpenAI-compatible server on 127.0.0.1:1234",
+        },
+        Provider {
+            name: "Local OpenAI-Compatible",
+            vendor: "openai-compatible",
+            key_account: None,
+            default_model: "local-vision",
+            key_hint: "Custom local/private OpenAI-compatible HTTP endpoint",
+        },
+        Provider {
             name: CHATGPT_PLAN_PROVIDER,
             vendor: "chatgpt",
             key_account: None,
@@ -376,15 +396,141 @@ pub mod brain_launch {
         },
     ];
 
+    /// Capability matrix per model provider (Phase 5 & Phase 6).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct ProviderCapabilities {
+        pub text_generation: bool,
+        pub image_understanding: bool,
+        pub streaming: bool,
+        pub structured_output: bool,
+        pub tool_calling: bool,
+        pub speech_to_text: bool,
+        pub text_to_speech: bool,
+        pub realtime: bool,
+        pub local_execution: bool,
+    }
+
+    pub fn capabilities(provider_name: &str, model: &str) -> ProviderCapabilities {
+        let v = provider(provider_name).vendor;
+        let m = model.to_ascii_lowercase();
+        let vision = match v {
+            "deepseek" => !m.contains("v4-pro") && !m.contains("reasoner"),
+            "fake" => true,
+            "ollama" | "lmstudio" | "openai-compatible" => {
+                m.is_empty()
+                    || m.contains("vl")
+                    || m.contains("vision")
+                    || m.contains("llava")
+                    || m.contains("gemma3")
+                    || m.contains("minicpm")
+                    || m.contains("qwen2.5")
+                    || m.contains("llama3.2")
+            }
+            _ => true,
+        };
+        match v {
+            "openai" => ProviderCapabilities {
+                text_generation: true,
+                image_understanding: vision,
+                streaming: true,
+                structured_output: true,
+                tool_calling: true,
+                speech_to_text: true,
+                text_to_speech: true,
+                realtime: true,
+                local_execution: false,
+            },
+            "anthropic" => ProviderCapabilities {
+                text_generation: true,
+                image_understanding: vision,
+                streaming: true,
+                structured_output: true,
+                tool_calling: true,
+                speech_to_text: false,
+                text_to_speech: false,
+                realtime: false,
+                local_execution: false,
+            },
+            "gemini" => ProviderCapabilities {
+                text_generation: true,
+                image_understanding: vision,
+                streaming: true,
+                structured_output: true,
+                tool_calling: true,
+                speech_to_text: true,
+                text_to_speech: false,
+                realtime: true,
+                local_execution: false,
+            },
+            "openrouter" => ProviderCapabilities {
+                text_generation: true,
+                image_understanding: vision,
+                streaming: true,
+                structured_output: true,
+                tool_calling: true,
+                speech_to_text: false,
+                text_to_speech: false,
+                realtime: false,
+                local_execution: false,
+            },
+            "deepseek" => ProviderCapabilities {
+                text_generation: true,
+                image_understanding: vision,
+                streaming: true,
+                structured_output: true,
+                tool_calling: true,
+                speech_to_text: false,
+                text_to_speech: false,
+                realtime: false,
+                local_execution: false,
+            },
+            "ollama" | "lmstudio" | "openai-compatible" => ProviderCapabilities {
+                text_generation: true,
+                image_understanding: vision,
+                streaming: true,
+                structured_output: true,
+                tool_calling: false,
+                speech_to_text: false,
+                text_to_speech: false,
+                realtime: false,
+                local_execution: true,
+            },
+            "chatgpt" => ProviderCapabilities {
+                text_generation: true,
+                image_understanding: true,
+                streaming: true,
+                structured_output: true,
+                tool_calling: true,
+                speech_to_text: false,
+                text_to_speech: false,
+                realtime: false,
+                local_execution: false,
+            },
+            _ => ProviderCapabilities {
+                text_generation: true,
+                image_understanding: true,
+                streaming: false,
+                structured_output: false,
+                tool_calling: false,
+                speech_to_text: false,
+                text_to_speech: false,
+                realtime: false,
+                local_execution: true,
+            },
+        }
+    }
+
     pub const LANGUAGES: &[(&str, &str)] = &[
         ("", "Detect automatically"),
         ("en", "English"),
+        ("en-IN", "English (India)"),
+        ("te", "Telugu"),
+        ("hi", "Hindi"),
         ("es", "Spanish"),
         ("fr", "French"),
         ("de", "German"),
         ("pt", "Portuguese (Brazil)"),
         ("ar", "Arabic"),
-        ("hi", "Hindi"),
         ("zh", "Chinese"),
         ("ja", "Japanese"),
         ("ko", "Korean"),
@@ -435,11 +581,7 @@ pub mod brain_launch {
     }
 
     pub fn brain_key_accounts(provider_name: &str, live_provider: &str) -> Vec<&'static str> {
-        let live_vendor = live_provider
-            .split(':')
-            .next()
-            .unwrap_or("")
-            .to_ascii_lowercase();
+        let live_vendor = live_provider.split(':').next().unwrap_or("").to_ascii_lowercase();
         let live_key = match live_vendor.as_str() {
             "gemini-live" | "gemini" => Some("GEMINI_API_KEY"),
             "openai-realtime" | "realtime" | "openai" => Some("OPENAI_API_KEY"),
@@ -460,11 +602,7 @@ pub mod brain_launch {
     pub fn spec(provider_name: &str, model: &str) -> String {
         let p = provider(provider_name);
         let m = model.trim();
-        format!(
-            "{}:{}",
-            p.vendor,
-            if m.is_empty() { p.default_model } else { m }
-        )
+        format!("{}:{}", p.vendor, if m.is_empty() { p.default_model } else { m })
     }
 
     pub fn serve_voice_args(local: bool, language: &str, model: &str) -> Vec<String> {
@@ -521,10 +659,7 @@ pub mod brain_launch {
         if trimmed.contains('#') {
             return false;
         }
-        let Some(rest) = trimmed
-            .strip_prefix("ws://")
-            .or_else(|| trimmed.strip_prefix("wss://"))
-        else {
+        let Some(rest) = trimmed.strip_prefix("ws://").or_else(|| trimmed.strip_prefix("wss://")) else {
             return false;
         };
         let authority = rest.split('/').next().unwrap_or("");
@@ -618,9 +753,7 @@ pub mod brain_launch {
         let lower = s.to_ascii_lowercase();
         let mut i = 0;
         while i < bytes.len() {
-            if lower[i..].starts_with(&scheme_lower)
-                && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
-            {
+            if lower[i..].starts_with(&scheme_lower) && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric()) {
                 let after = i + scheme.len();
                 let mut j = after;
                 while j < bytes.len() && is_header_tok_char(bytes[j]) {
@@ -648,16 +781,11 @@ pub mod brain_launch {
         let mut i = 0;
         while i < bytes.len() {
             if (bytes[i] == b'?' || bytes[i] == b'&')
-                && let Some(param) = PARAMS
-                    .iter()
-                    .find(|&&p| lower[i + 1..].starts_with(p))
+                && let Some(param) = PARAMS.iter().find(|&&p| lower[i + 1..].starts_with(p))
             {
                 let val_start = i + 1 + param.len();
                 let mut j = val_start;
-                while j < bytes.len()
-                    && !matches!(bytes[j], b'&' | b'"' | b'\'')
-                    && !bytes[j].is_ascii_whitespace()
-                {
+                while j < bytes.len() && !matches!(bytes[j], b'&' | b'"' | b'\'') && !bytes[j].is_ascii_whitespace() {
                     j += 1;
                 }
                 if j > val_start {
@@ -692,9 +820,7 @@ pub mod brain_launch {
             || t.contains("Errno 10048")
             || t.contains("10048")
         {
-            return format!(
-                "Port {port} is taken by another program. Quit it, or change the brain URL in Settings."
-            );
+            return format!("Port {port} is taken by another program. Quit it, or change the brain URL in Settings.");
         }
         if t.contains("must be private") {
             return "The Orbit data folder has permissions open to other users. Fix folder permissions in Security properties.".to_string();
@@ -702,11 +828,7 @@ pub mod brain_launch {
         if t.contains("requires a different Python") || t.contains("SyntaxError") {
             return "The brain needs Python 3.11 or newer.".to_string();
         }
-        if let Some(last) = t
-            .lines()
-            .map(str::trim)
-            .rfind(|l| !l.is_empty())
-        {
+        if let Some(last) = t.lines().map(str::trim).rfind(|l| !l.is_empty()) {
             let prefix: String = last.chars().take(160).collect();
             return format!("The brain stopped: {prefix}");
         }
@@ -845,12 +967,233 @@ pub mod model_choice {
 }
 
 pub mod key_check {
+    use serde::{Deserialize, Serialize};
+
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum Verdict {
         Valid,
         Limited,
         Refused,
         Unreachable,
+    }
+
+    /// Detailed 14-state API lifecycle & diagnostic status (Phase 5).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+    #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+    pub enum ApiState {
+        #[default]
+        NotConfigured,
+        Checking,
+        Authenticated,
+        ModelAvailable,
+        Ready,
+        InvalidKey,
+        AccessDenied,
+        ModelUnavailable,
+        RateLimited,
+        QuotaExceeded,
+        NetworkError,
+        Timeout,
+        Offline,
+        UnsupportedCapability,
+    }
+
+    impl ApiState {
+        pub const fn as_str(self) -> &'static str {
+            match self {
+                Self::NotConfigured => "NOT_CONFIGURED",
+                Self::Checking => "CHECKING",
+                Self::Authenticated => "AUTHENTICATED",
+                Self::ModelAvailable => "MODEL_AVAILABLE",
+                Self::Ready => "READY",
+                Self::InvalidKey => "INVALID_KEY",
+                Self::AccessDenied => "ACCESS_DENIED",
+                Self::ModelUnavailable => "MODEL_UNAVAILABLE",
+                Self::RateLimited => "RATE_LIMITED",
+                Self::QuotaExceeded => "QUOTA_EXCEEDED",
+                Self::NetworkError => "NETWORK_ERROR",
+                Self::Timeout => "TIMEOUT",
+                Self::Offline => "OFFLINE",
+                Self::UnsupportedCapability => "UNSUPPORTED_CAPABILITY",
+            }
+        }
+
+        pub const fn saves_key(self) -> bool {
+            matches!(
+                self,
+                Self::Authenticated
+                    | Self::ModelAvailable
+                    | Self::Ready
+                    | Self::RateLimited
+                    | Self::QuotaExceeded
+                    | Self::ModelUnavailable
+                    | Self::UnsupportedCapability
+            )
+        }
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct ApiDiagnostic {
+        pub state: ApiState,
+        pub title: String,
+        pub detail: String,
+        pub recommendation: String,
+        pub http_status: Option<u16>,
+    }
+
+    pub fn classify(
+        status: Option<u16>,
+        win32_err: Option<u32>,
+        body: &str,
+        model_available: Option<bool>,
+        vision_required_ok: bool,
+    ) -> ApiDiagnostic {
+        let lower = body.to_ascii_lowercase();
+        match status {
+            Some(200..=299) => {
+                if model_available == Some(false) {
+                    return ApiDiagnostic {
+                        state: ApiState::ModelUnavailable,
+                        title: "Selected model unavailable".into(),
+                        detail: "API key authenticated, but the configured model was not listed by the provider."
+                            .into(),
+                        recommendation: "Pick another model from the list or verify model access.".into(),
+                        http_status: status,
+                    };
+                }
+                if !vision_required_ok {
+                    return ApiDiagnostic {
+                        state: ApiState::UnsupportedCapability,
+                        title: "Model lacks screenshot vision".into(),
+                        detail: "Key and model authenticated, but the chosen model does not support images.".into(),
+                        recommendation: "Choose a vision-capable model (for example qwen2.5vl:7b or gpt-6-luna)."
+                            .into(),
+                        http_status: status,
+                    };
+                }
+                let state = if model_available == Some(true) {
+                    ApiState::Ready
+                } else {
+                    ApiState::Authenticated
+                };
+                ApiDiagnostic {
+                    state,
+                    title: if state == ApiState::Ready {
+                        "Connected & model verified".into()
+                    } else {
+                        "Authenticated".into()
+                    },
+                    detail: "Provider credentials and endpoint responded successfully.".into(),
+                    recommendation: String::new(),
+                    http_status: status,
+                }
+            }
+            Some(401) => ApiDiagnostic {
+                state: ApiState::InvalidKey,
+                title: "API key rejected (401)".into(),
+                detail: "Your API key could not be verified. Previous working key was preserved.".into(),
+                recommendation: "Check your provider credentials and paste a valid key.".into(),
+                http_status: status,
+            },
+            Some(403) => ApiDiagnostic {
+                state: ApiState::AccessDenied,
+                title: "Access denied (403)".into(),
+                detail: "The provider denied access for this key or account tier.".into(),
+                recommendation: "Check organization permissions, IP restrictions, or API plan.".into(),
+                http_status: status,
+            },
+            Some(404) => ApiDiagnostic {
+                state: ApiState::ModelUnavailable,
+                title: "Endpoint or model not found (404)".into(),
+                detail: "The selected model or provider endpoint returned HTTP 404.".into(),
+                recommendation: "Verify the model identifier and server URL.".into(),
+                http_status: status,
+            },
+            Some(408) => ApiDiagnostic {
+                state: ApiState::Timeout,
+                title: "Request timed out (408)".into(),
+                detail: "The provider took too long to answer.".into(),
+                recommendation: "Retry the connection test in a few seconds.".into(),
+                http_status: status,
+            },
+            Some(402) => ApiDiagnostic {
+                state: ApiState::QuotaExceeded,
+                title: "Billing or quota exceeded (402)".into(),
+                detail: "The key is recognized, but the account has no remaining credits.".into(),
+                recommendation: "Add billing credits in your provider dashboard.".into(),
+                http_status: status,
+            },
+            Some(429) => {
+                let is_quota =
+                    lower.contains("insufficient_quota") || lower.contains("credit") || lower.contains("billing");
+                ApiDiagnostic {
+                    state: if is_quota {
+                        ApiState::QuotaExceeded
+                    } else {
+                        ApiState::RateLimited
+                    },
+                    title: if is_quota {
+                        "Quota exceeded (429)".into()
+                    } else {
+                        "Rate limited (429)".into()
+                    },
+                    detail: "Provider accepted the key but throttled requests or reported exhausted quota.".into(),
+                    recommendation: "Wait briefly or check plan limits.".into(),
+                    http_status: status,
+                }
+            }
+            Some(400) => ApiDiagnostic {
+                state: if lower.contains("key") || lower.contains("api_key") || lower.contains("auth") {
+                    ApiState::InvalidKey
+                } else {
+                    ApiState::NetworkError
+                },
+                title: "Bad request (400)".into(),
+                detail: "The provider rejected the validation request format or key.".into(),
+                recommendation: "Check your key and model name, then retry.".into(),
+                http_status: status,
+            },
+            Some(s @ (500 | 502 | 503 | 504)) => ApiDiagnostic {
+                state: ApiState::NetworkError,
+                title: format!("Provider server error ({s})"),
+                detail: "The remote AI service is temporarily unavailable.".into(),
+                recommendation: "Retry shortly or switch to a fallback/local model.".into(),
+                http_status: status,
+            },
+            Some(s) => ApiDiagnostic {
+                state: ApiState::NetworkError,
+                title: format!("Unexpected HTTP status ({s})"),
+                detail: "Provider returned an unexpected response code.".into(),
+                recommendation: "Check network connectivity or provider status page.".into(),
+                http_status: status,
+            },
+            None => {
+                // WinHTTP: 12002 timeout, 12007 DNS unresolved, 12029 cannot connect
+                match win32_err {
+                    Some(12002) => ApiDiagnostic {
+                        state: ApiState::Timeout,
+                        title: "Connection timed out".into(),
+                        detail: "Timed out waiting for the provider API.".into(),
+                        recommendation: "Check network speed/proxy and retry.".into(),
+                        http_status: None,
+                    },
+                    Some(12007 | 12029 | 12163) => ApiDiagnostic {
+                        state: ApiState::Offline,
+                        title: "Network offline or unreachable".into(),
+                        detail: "Could not resolve or connect to the provider endpoint.".into(),
+                        recommendation: "Check your internet connection (or pick a Local / Demo model).".into(),
+                        http_status: None,
+                    },
+                    _ => ApiDiagnostic {
+                        state: ApiState::NetworkError,
+                        title: "Network validation error".into(),
+                        detail: "Could not complete HTTPS handshake or read response.".into(),
+                        recommendation: "Check network/proxy/firewall settings and retry.".into(),
+                        http_status: None,
+                    },
+                }
+            }
+        }
     }
 
     impl Verdict {
@@ -861,13 +1204,9 @@ pub mod key_check {
         pub const fn message(self) -> &'static str {
             match self {
                 Self::Valid => "Key checked and saved in Credential Manager.",
-                Self::Limited => {
-                    "Key accepted and saved, but the company says it is over its limit or out of credit."
-                }
+                Self::Limited => "Key accepted and saved, but the company says it is over its limit or out of credit.",
                 Self::Refused => "The company refused this key. Check it and paste it again.",
-                Self::Unreachable => {
-                    "Could not check the key (no connection?). Save it anyway, or try again."
-                }
+                Self::Unreachable => "Could not check the key (no connection?). Save it anyway, or try again.",
             }
         }
     }
@@ -976,8 +1315,7 @@ pub mod update_check {
         error: Option<String>,
     }
 
-    pub const UNREADABLE: &str =
-        "Orbit could not read the update check's answer. Try again later.";
+    pub const UNREADABLE: &str = "Orbit could not read the update check's answer. Try again later.";
 
     pub fn parse(data: &[u8], current: &str) -> Outcome {
         let text = String::from_utf8_lossy(data);
@@ -995,10 +1333,7 @@ pub mod update_check {
         };
         let releases = raw.releases_url.clone();
         match raw.status.as_str() {
-            "up_to_date" => Outcome::UpToDate(
-                raw.message
-                    .unwrap_or_else(|| "Orbit is up to date.".to_string()),
-            ),
+            "up_to_date" => Outcome::UpToDate(raw.message.unwrap_or_else(|| "Orbit is up to date.".to_string())),
             "no_key" => Outcome::NoKey {
                 message: raw
                     .message
@@ -1032,9 +1367,7 @@ pub mod update_check {
                 }
                 if !is_newer(&v, current) {
                     return Outcome::Failed {
-                        message: format!(
-                            "The update would not be newer than {current}, so it was refused."
-                        ),
+                        message: format!("The update would not be newer than {current}, so it was refused."),
                         releases,
                     };
                 }
@@ -1121,12 +1454,7 @@ pub mod update_check {
         Daily,
     }
 
-    pub fn should_check(
-        trigger: Trigger,
-        daily_opt_in: bool,
-        last_check_s: Option<u64>,
-        now_s: u64,
-    ) -> bool {
+    pub fn should_check(trigger: Trigger, daily_opt_in: bool, last_check_s: Option<u64>, now_s: u64) -> bool {
         match trigger {
             Trigger::User => true,
             Trigger::Daily => {
@@ -1162,8 +1490,7 @@ pub mod update_check {
         }
     }
 
-    pub const STOP_TASK_FIRST: &str =
-        "Stop the current task first. Orbit restarts to install the update.";
+    pub const STOP_TASK_FIRST: &str = "Stop the current task first. Orbit restarts to install the update.";
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub enum InstallGate {
@@ -1212,12 +1539,10 @@ pub mod task_book {
 
     impl TaskStep {
         pub fn total_ms(&self) -> f64 {
-            [
-                self.see, self.send, self.think, self.act, self.app, self.check,
-            ]
-            .into_iter()
-            .flatten()
-            .sum()
+            [self.see, self.send, self.think, self.act, self.app, self.check]
+                .into_iter()
+                .flatten()
+                .sum()
         }
     }
 
@@ -1250,11 +1575,7 @@ pub mod task_book {
         pub now_ms: u64,
     }
 
-    pub fn update(
-        tasks: &mut Vec<TaskRecord>,
-        u: TaskUpdate<'_>,
-        new_uuid: impl FnOnce() -> String,
-    ) {
+    pub fn update(tasks: &mut Vec<TaskRecord>, u: TaskUpdate<'_>, new_uuid: impl FnOnce() -> String) {
         let key = run_key(u.session, u.task_id);
         let ended = (u.state == "done" || u.state == "stopped").then_some(u.now_ms);
         if let Some(rec) = tasks.iter_mut().find(|r| r.run.as_deref() == Some(&key)) {
@@ -1356,8 +1677,7 @@ pub mod memory {
             let Some(clean_task) = clean_entry(task) else {
                 return;
             };
-            self.tasks
-                .retain(|e| !e.text.eq_ignore_ascii_case(&clean_task));
+            self.tasks.retain(|e| !e.text.eq_ignore_ascii_case(&clean_task));
             self.tasks.insert(
                 0,
                 MemoryEntry {
@@ -1368,8 +1688,7 @@ pub mod memory {
             self.tasks.truncate(MAX_TASKS);
 
             if let Some(pref) = stated_preference(task).and_then(clean_entry) {
-                self.preferences
-                    .retain(|e| !e.text.eq_ignore_ascii_case(&pref));
+                self.preferences.retain(|e| !e.text.eq_ignore_ascii_case(&pref));
                 self.preferences.insert(
                     0,
                     MemoryEntry {
@@ -1404,11 +1723,7 @@ pub mod memory {
                     .join(" | ");
                 lines.push(format!("Recent tasks (newest first): {joined}"));
             }
-            lines
-                .join("\n")
-                .chars()
-                .take(MAX_CONTEXT_CHARS)
-                .collect()
+            lines.join("\n").chars().take(MAX_CONTEXT_CHARS).collect()
         }
     }
 
@@ -1445,10 +1760,7 @@ pub mod memory {
                 return None;
             }
         }
-        let words: Vec<&str> = text
-            .split_whitespace()
-            .filter(|w| !looks_secret(w))
-            .collect();
+        let words: Vec<&str> = text.split_whitespace().filter(|w| !looks_secret(w)).collect();
         let joined = words.join(" ");
         if joined.is_empty() {
             return None;
@@ -1503,10 +1815,8 @@ mod tests {
         assert!(!d.drive_consent);
         assert_eq!(d.brain_url, DEFAULT_BRAIN_URL);
 
-        let migrated = Settings::from_json_str(
-            r#"{"provider":"OpenAI","countdown":99,"disclosureAccepted":true}"#,
-        )
-        .unwrap();
+        let migrated =
+            Settings::from_json_str(r#"{"provider":"OpenAI","countdown":99,"disclosureAccepted":true}"#).unwrap();
         assert_eq!(migrated.countdown, 10);
         assert!(migrated.disclosure_recipients.contains(&"OpenAI".to_string()));
     }
@@ -1547,10 +1857,7 @@ mod tests {
         let o1 = model_choice::offer("Demo", chatgpt_plan::SignIn::ChatGpt, |_| true).unwrap();
         assert_eq!(o1.provider.as_deref(), Some("ChatGPT plan"));
 
-        let o2 = model_choice::offer("Demo", chatgpt_plan::SignIn::Missing, |k| {
-            k == "ANTHROPIC_API_KEY"
-        })
-        .unwrap();
+        let o2 = model_choice::offer("Demo", chatgpt_plan::SignIn::Missing, |k| k == "ANTHROPIC_API_KEY").unwrap();
         assert_eq!(o2.provider.as_deref(), Some("Anthropic"));
 
         let o3 = model_choice::offer("OpenAI", chatgpt_plan::SignIn::Missing, |_| false).unwrap();
@@ -1560,10 +1867,7 @@ mod tests {
             model_choice::provider_after_saving_key("Demo", "GEMINI_API_KEY"),
             Some("Gemini")
         );
-        assert_eq!(
-            model_choice::provider_after_chatgpt_off(Some("Demo")),
-            "OpenAI"
-        );
+        assert_eq!(model_choice::provider_after_chatgpt_off(Some("Demo")), "OpenAI");
     }
 
     #[test]
@@ -1644,5 +1948,59 @@ mod tests {
         assert_eq!(m.tasks.len(), 1);
         assert_eq!(m.preferences.len(), 1);
         assert!(m.context().contains("Always reply concisely"));
+    }
+
+    #[test]
+    fn key_check_classifies_all_error_and_capability_states() {
+        use key_check::{ApiState, classify};
+
+        assert_eq!(classify(Some(200), None, "{}", Some(true), true).state, ApiState::Ready);
+        assert_eq!(
+            classify(Some(200), None, "{}", None, true).state,
+            ApiState::Authenticated
+        );
+        assert_eq!(
+            classify(Some(200), None, "{}", Some(false), true).state,
+            ApiState::ModelUnavailable
+        );
+        assert_eq!(
+            classify(Some(200), None, "{}", Some(true), false).state,
+            ApiState::UnsupportedCapability
+        );
+        assert_eq!(classify(Some(401), None, "", None, true).state, ApiState::InvalidKey);
+        assert_eq!(classify(Some(403), None, "", None, true).state, ApiState::AccessDenied);
+        assert_eq!(
+            classify(Some(404), None, "", None, true).state,
+            ApiState::ModelUnavailable
+        );
+        assert_eq!(classify(Some(408), None, "", None, true).state, ApiState::Timeout);
+        assert_eq!(
+            classify(Some(429), None, "rate limit", None, true).state,
+            ApiState::RateLimited
+        );
+        assert_eq!(
+            classify(Some(429), None, "insufficient_quota", None, true).state,
+            ApiState::QuotaExceeded
+        );
+        assert_eq!(classify(Some(503), None, "", None, true).state, ApiState::NetworkError);
+        assert_eq!(classify(None, Some(12002), "", None, true).state, ApiState::Timeout);
+        assert_eq!(classify(None, Some(12007), "", None, true).state, ApiState::Offline);
+        assert!(!ApiState::InvalidKey.saves_key());
+        assert!(!ApiState::Offline.saves_key());
+        assert!(ApiState::Ready.saves_key());
+    }
+
+    #[test]
+    fn provider_capability_registry_detects_vision_and_local_providers() {
+        let caps_oai = brain_launch::capabilities("OpenAI", "gpt-6-luna");
+        assert!(caps_oai.image_understanding && caps_oai.tool_calling && !caps_oai.local_execution);
+
+        let caps_ds = brain_launch::capabilities("DeepSeek", "deepseek-v4-pro");
+        assert!(!caps_ds.image_understanding);
+
+        let caps_loc = brain_launch::capabilities("Local", "qwen2.5vl:7b");
+        assert!(caps_loc.local_execution && caps_loc.image_understanding);
+        assert!(brain_launch::LANGUAGES.iter().any(|&(c, _)| c == "te"));
+        assert!(brain_launch::LANGUAGES.iter().any(|&(c, _)| c == "en-IN"));
     }
 }

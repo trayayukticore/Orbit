@@ -7,7 +7,7 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package
       Name="Orbit"
-      Manufacturer="Orbit"
+      Manufacturer="Traya Yukti Core"
       Version="$(var.Version)"
       UpgradeCode="8CE23E8A-4ACA-422D-93C7-FC73103F1D20"
       Scope="perMachine"
@@ -49,7 +49,7 @@
     <Component Id="StartMenuShortcut" Directory="OrbitStartMenuFolder" Guid="A93F21B4-4F88-46D2-8C2D-62417E55C901">
       <Shortcut Id="OrbitAppShortcut"
                 Name="Orbit"
-                Description="Orbit desktop assistant"
+                Description="Orbit desktop assistant (Traya Yukti Core)"
                 Target="[INSTALLFOLDER]bin\Orbit.exe"
                 WorkingDirectory="INSTALLFOLDER" />
       <RemoveFolder Id="RemoveStartMenuFolder" Directory="OrbitStartMenuFolder" On="uninstall" />

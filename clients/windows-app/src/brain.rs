@@ -210,13 +210,11 @@ mod win_proc {
     use windows::Win32::Security::SECURITY_ATTRIBUTES;
     use windows::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-        SetInformationJobObject,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
     };
     use windows::Win32::System::Threading::{
-        CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
-        GetExitCodeProcess, PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOW,
-        TerminateProcess, WaitForSingleObject,
+        CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, GetExitCodeProcess,
+        PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOW, TerminateProcess, WaitForSingleObject,
     };
     use windows::core::{PCWSTR, PWSTR};
 
@@ -260,11 +258,7 @@ mod win_proc {
         }
     }
 
-    pub fn spawn_supervised(
-        cfg: &BrainLaunchConfig,
-        host: &str,
-        port: u16,
-    ) -> Result<SupervisedProcess, String> {
+    pub fn spawn_supervised(cfg: &BrainLaunchConfig, host: &str, port: u16) -> Result<SupervisedProcess, String> {
         let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
         let exe_dir = exe.parent().unwrap_or_else(|| Path::new("."));
         let plan = find_python_for_app(exe_dir).ok_or_else(|| {
@@ -285,9 +279,7 @@ mod win_proc {
             .append(true)
             .open(&log_path)
             .map_err(|e| format!("open {}: {e}", log_path.display()))?;
-        let log_err = log_file
-            .try_clone()
-            .map_err(|e| format!("clone log handle: {e}"))?;
+        let log_err = log_file.try_clone().map_err(|e| format!("clone log handle: {e}"))?;
 
         let spec = brain_launch::spec(&cfg.provider, &cfg.model);
         let mut args: Vec<String> = plan.flags.clone();
@@ -327,8 +319,7 @@ mod win_proc {
 
         // SAFETY: creates Job Object with KILL_ON_JOB_CLOSE and spawns brain child with inherited log handle.
         unsafe {
-            let job = CreateJobObjectW(None, PCWSTR::null())
-                .map_err(|e| format!("CreateJobObjectW: {e}"))?;
+            let job = CreateJobObjectW(None, PCWSTR::null()).map_err(|e| format!("CreateJobObjectW: {e}"))?;
             let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
             info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
             SetInformationJobObject(
@@ -512,10 +503,7 @@ impl BrainSupervisor {
     }
 
     pub fn maybe_reset_crash_backoff(&mut self) {
-        if self
-            .child_uptime()
-            .is_some_and(|d| d >= Duration::from_secs(60))
-        {
+        if self.child_uptime().is_some_and(|d| d >= Duration::from_secs(60)) {
             self.crash_count = 0;
         }
     }
@@ -528,30 +516,36 @@ impl BrainSupervisor {
         self.status = BrainStatus::Stopped;
     }
 
-    /// Ensures a brain is reachable at `cfg.url` (attaching to an existing one or
-    /// spawning and waiting up to 15 s for WebSocket readiness).
-    pub fn ensure_ready(&mut self, cfg: &BrainLaunchConfig, auto_start: bool) -> BrainStatus {
+    /// Non-blocking launch step: returns `Ok(None)` if a brain WS already answers,
+    /// `Ok(Some((log_path, bundled, port)))` when a new child was spawned and the caller
+    /// should poll `probe_ws_handshake` off the UI thread, or `Err(reason)` immediately.
+    pub fn begin_start(
+        &mut self,
+        cfg: &BrainLaunchConfig,
+        auto_start: bool,
+    ) -> Result<Option<(PathBuf, bool, u16)>, String> {
         if probe_ws_handshake(&cfg.url) {
             let ext = !self.is_managing_child();
             self.status = BrainStatus::Ready { external: ext };
-            return self.status.clone();
+            return Ok(None);
         }
         let Some((host, port)) = brain_launch::local_endpoint(&cfg.url) else {
             let msg = format!("Brain at {} is unreachable.", cfg.url);
-            self.status = BrainStatus::Failed(msg);
-            return self.status.clone();
+            self.status = BrainStatus::Failed(msg.clone());
+            return Err(msg);
         };
         if !auto_start {
-            let msg = "No brain is running there. Turn on auto-start in Settings or start `freefall serve`.".to_string();
-            self.status = BrainStatus::Failed(msg);
-            return self.status.clone();
+            let msg =
+                "No brain is running there. Turn on auto-start in Settings or start `freefall serve`.".to_string();
+            self.status = BrainStatus::Failed(msg.clone());
+            return Err(msg);
         }
         if probe_port_listening(&host, port) {
             let msg = format!(
-                "Port {port} is taken by another program. Quit it, or change the brain URL in Settings."
+                "Port {port} is occupied by an unrelated process. Free the port or change the brain URL in Settings."
             );
-            self.status = BrainStatus::Failed(msg);
-            return self.status.clone();
+            self.status = BrainStatus::Failed(msg.clone());
+            return Err(msg);
         }
 
         #[cfg(windows)]
@@ -561,45 +555,64 @@ impl BrainSupervisor {
             let proc = match win_proc::spawn_supervised(cfg, &host, port) {
                 Ok(p) => p,
                 Err(e) => {
-                    self.status = BrainStatus::Failed(e);
-                    return self.status.clone();
+                    self.status = BrainStatus::Failed(e.clone());
+                    return Err(e);
                 }
             };
             let log_path = proc.log_path.clone();
             let bundled = proc.bundled;
             self.child = Some(proc);
-
-            let deadline = Instant::now() + Duration::from_secs(15);
-            while Instant::now() < deadline {
-                if probe_ws_handshake(&cfg.url) {
-                    self.status = BrainStatus::Ready { external: false };
-                    return self.status.clone();
-                }
-                if !self.is_managing_child() {
-                    let tail = win_proc::read_log_tail(&log_path, 4096);
-                    let p_info = brain_launch::provider(&cfg.provider);
-                    let reason = if tail.is_empty()
-                        && p_info.key_account.is_some_and(|a| !secrets::has_secret(a))
-                    {
-                        format!("{} needs an API key in Settings > Models.", p_info.name)
-                    } else {
-                        brain_launch::explain_failure(&tail, port, bundled)
-                    };
-                    self.status = BrainStatus::Failed(reason);
-                    return self.status.clone();
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            let tail = win_proc::read_log_tail(&log_path, 4096);
-            let reason = brain_launch::explain_failure(&tail, port, bundled);
-            self.status = BrainStatus::Failed(reason);
-            self.status.clone()
+            Ok(Some((log_path, bundled, port)))
         }
         #[cfg(not(windows))]
         {
             let _ = (host, port);
-            self.status = BrainStatus::Failed("Brain supervisor runs on Windows only.".into());
-            self.status.clone()
+            let msg = "Brain supervisor runs on Windows only.".to_string();
+            self.status = BrainStatus::Failed(msg.clone());
+            Err(msg)
+        }
+    }
+
+    pub fn mark_ready_child(&mut self) {
+        self.status = BrainStatus::Ready { external: false };
+    }
+
+    pub fn explain_timeout_or_exit(&mut self, log_path: &Path, bundled: bool, port: u16, provider: &str) -> String {
+        #[cfg(windows)]
+        let tail = win_proc::read_log_tail(log_path, 4096);
+        #[cfg(not(windows))]
+        let tail = String::new();
+        let p_info = brain_launch::provider(provider);
+        let reason = if tail.is_empty() && p_info.key_account.is_some_and(|a| !secrets::has_secret(a)) {
+            format!("{} needs an API key in Settings > Models.", p_info.name)
+        } else {
+            brain_launch::explain_failure(&tail, port, bundled)
+        };
+        self.status = BrainStatus::Failed(reason.clone());
+        reason
+    }
+
+    /// Synchronous convenience helper (used by CLI tests).
+    pub fn ensure_ready(&mut self, cfg: &BrainLaunchConfig, auto_start: bool) -> BrainStatus {
+        match self.begin_start(cfg, auto_start) {
+            Ok(None) => self.status.clone(),
+            Ok(Some((log_path, bundled, port))) => {
+                let deadline = Instant::now() + Duration::from_secs(15);
+                while Instant::now() < deadline {
+                    if probe_ws_handshake(&cfg.url) {
+                        self.mark_ready_child();
+                        return self.status.clone();
+                    }
+                    if !self.is_managing_child() {
+                        let _ = self.explain_timeout_or_exit(&log_path, bundled, port, &cfg.provider);
+                        return self.status.clone();
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                let _ = self.explain_timeout_or_exit(&log_path, bundled, port, &cfg.provider);
+                self.status.clone()
+            }
+            Err(_) => self.status.clone(),
         }
     }
 }
@@ -625,7 +638,10 @@ mod tests {
             child.get("OPENAI_API_KEY").map(String::as_str),
             Some("sk-TEST-12345678")
         );
-        assert_eq!(child.get("FREEFALL_APP_KEYS").map(String::as_str), Some("OPENAI_API_KEY"));
+        assert_eq!(
+            child.get("FREEFALL_APP_KEYS").map(String::as_str),
+            Some("OPENAI_API_KEY")
+        );
         assert_eq!(child.get("FREEFALL_EXIT_WITH_APP").map(String::as_str), Some("1"));
     }
 

@@ -42,12 +42,7 @@ impl Rect {
     };
 
     pub const fn new(x: f64, y: f64, width: f64, height: f64) -> Self {
-        Self {
-            x,
-            y,
-            width,
-            height,
-        }
+        Self { x, y, width, height }
     }
 
     pub const fn min_x(self) -> f64 {
@@ -273,12 +268,7 @@ impl DrawShape {
     pub const fn takes_label(self) -> bool {
         matches!(
             self,
-            Self::Box
-                | Self::Highlight
-                | Self::Circle
-                | Self::Ellipse
-                | Self::Arrow
-                | Self::Step
+            Self::Box | Self::Highlight | Self::Circle | Self::Ellipse | Self::Arrow | Self::Step
         )
     }
 
@@ -381,8 +371,8 @@ pub mod limits {
     pub const MAX_ELEMENT_ID: i32 = 999_999;
 
     pub const COLORS: &[&str] = &[
-        "red", "orange", "yellow", "green", "mint", "teal", "cyan", "blue", "indigo", "purple",
-        "pink", "brown", "gray", "white", "black",
+        "red", "orange", "yellow", "green", "mint", "teal", "cyan", "blue", "indigo", "purple", "pink", "brown",
+        "gray", "white", "black",
     ];
 }
 
@@ -409,12 +399,7 @@ pub fn is_draw_verb(word: &str) -> bool {
 /// Parses one raw command line such as `box 10 20 30 40 "Save" @s keep` or `clear`.
 /// Returns `DrawParseResult::Prose` if the line is not a valid draw invocation and starts
 /// like natural prose.
-pub fn parse_draw_line<F>(
-    line: &str,
-    width: Option<i32>,
-    height: Option<i32>,
-    in_bounds: F,
-) -> DrawParseResult
+pub fn parse_draw_line<F>(line: &str, width: Option<i32>, height: Option<i32>, in_bounds: F) -> DrawParseResult
 where
     F: Fn(i32, i32) -> bool,
 {
@@ -457,10 +442,7 @@ where
         return DrawParseResult::Prose;
     };
     let verb = shape.as_str();
-    let prose_ok = verb_word
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_uppercase());
+    let prose_ok = verb_word.chars().next().is_some_and(|c| c.is_uppercase());
     let bad = |reason: String| -> DrawParseResult {
         if prose_ok {
             DrawParseResult::Prose
@@ -599,11 +581,7 @@ fn needs_msg(shape: DrawShape) -> &'static str {
 
 fn expected_num_count(shape: DrawShape) -> Option<usize> {
     match shape {
-        DrawShape::Box
-        | DrawShape::Highlight
-        | DrawShape::Ellipse
-        | DrawShape::Line
-        | DrawShape::Arrow => Some(4),
+        DrawShape::Box | DrawShape::Highlight | DrawShape::Ellipse | DrawShape::Line | DrawShape::Arrow => Some(4),
         DrawShape::Circle => Some(3),
         DrawShape::Label | DrawShape::Card | DrawShape::Text => Some(2),
         _ => None,
@@ -643,8 +621,7 @@ fn tokens(rest: &str) -> Option<Vec<String>> {
             i = j + 1;
         } else {
             let mut j = i;
-            while j < chars.len() && !matches!(chars[j], ' ' | '\t' | '\n' | '\r' | ',' | '"' | '\'')
-            {
+            while j < chars.len() && !matches!(chars[j], ' ' | '\t' | '\n' | '\r' | ',' | '"' | '\'') {
                 j += 1;
             }
             out.push(chars[i..j].iter().collect());
@@ -764,9 +741,7 @@ fn parse_text(raw: &str, shape: DrawShape) -> Result<String, String> {
         return Err(format!("{verb} needs text"));
     }
     if s.chars().count() > limit || !printable(&s, false) {
-        return Err(format!(
-            "{verb} text must be 1-{limit} printable chars on one line"
-        ));
+        return Err(format!("{verb} text must be 1-{limit} printable chars on one line"));
     }
     if asks_for_secret(&s) {
         return Err(secret_refusal(shape));
@@ -816,10 +791,7 @@ pub fn strip_links(s: &str) -> String {
             if let Some(colon) = inner.find(':') {
                 let scheme = &inner[..colon];
                 let valid_scheme = !scheme.is_empty()
-                    && scheme
-                        .chars()
-                        .next()
-                        .is_some_and(|c| c.is_ascii_alphabetic())
+                    && scheme.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
                     && scheme
                         .chars()
                         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'));
@@ -839,24 +811,8 @@ pub fn strip_links(s: &str) -> String {
 /// Detects prompts that ask the user to enter/share credentials on screen (`draw._ASKS_SECRET`).
 pub fn asks_for_secret(s: &str) -> bool {
     const VERBS: &[&str] = &[
-        "enter",
-        "type",
-        "give",
-        "send",
-        "share",
-        "tell",
-        "provide",
-        "paste",
-        "input",
-        "write",
-        "re-enter",
-        "reenter",
-        "confirm",
-        "submit",
-        "say",
-        "read out",
-        "what's",
-        "what is",
+        "enter", "type", "give", "send", "share", "tell", "provide", "paste", "input", "write", "re-enter", "reenter",
+        "confirm", "submit", "say", "read out", "what's", "what is",
     ];
     const NOUNS: &[&str] = &[
         "password",
@@ -888,10 +844,7 @@ pub fn asks_for_secret(s: &str) -> bool {
                 let window_end = lower.len().min(end + 50);
                 // Respect sentence/line breaks and 30-char span between verb and noun.
                 let slice_raw = &lower[end..window_end];
-                let span_end = slice_raw
-                    .find(['.', '\n'])
-                    .map(|idx| end + idx)
-                    .unwrap_or(window_end);
+                let span_end = slice_raw.find(['.', '\n']).map(|idx| end + idx).unwrap_or(window_end);
                 for noun in NOUNS {
                     let mut n_start = end;
                     while n_start < span_end {
@@ -933,9 +886,7 @@ fn apply_options(spec: &mut DrawSpec, opts: &[String]) -> Result<(), String> {
             let name = o.strip_prefix('@').unwrap_or(value);
             if name.is_empty()
                 || name.len() > 24
-                || !name
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
             {
                 return Err(format!("bad id '{o}': 1-24 letters, digits, - or _"));
             }
@@ -944,9 +895,7 @@ fn apply_options(spec: &mut DrawSpec, opts: &[String]) -> Result<(), String> {
             spec.keep = true;
         } else if key == "straight" && !eq && spec.shape == DrawShape::Arrow {
             spec.straight = true;
-        } else if ((key == "color" || key == "colour") && eq)
-            || (!eq && limits::COLORS.contains(&key.as_str()))
-        {
+        } else if ((key == "color" || key == "colour") && eq) || (!eq && limits::COLORS.contains(&key.as_str())) {
             let c = if eq { value } else { key.as_str() };
             let c_lower = c.to_ascii_lowercase();
             if limits::COLORS.contains(&c_lower.as_str()) {
@@ -977,9 +926,7 @@ fn apply_options(spec: &mut DrawSpec, opts: &[String]) -> Result<(), String> {
                     .chars()
                     .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.')
             {
-                return Err(format!(
-                    "bad icon '{value}': an SF Symbol name like star.fill"
-                ));
+                return Err(format!("bad icon '{value}': an SF Symbol name like star.fill"));
             }
             if REFUSED_ICONS.contains(&value) {
                 return Err(format!(
@@ -988,8 +935,7 @@ fn apply_options(spec: &mut DrawSpec, opts: &[String]) -> Result<(), String> {
             }
             spec.icon = Some(value.to_string());
         } else if key == "width" && eq && spec.shape.takes_width() {
-            let Some(w) = parse_number(value).filter(|w| (1..=limits::MAX_WIDTH).contains(w))
-            else {
+            let Some(w) = parse_number(value).filter(|w| (1..=limits::MAX_WIDTH).contains(w)) else {
                 return Err(format!("width must be 1-{}", limits::MAX_WIDTH));
             };
             spec.width = Some(w);
@@ -1000,8 +946,7 @@ fn apply_options(spec: &mut DrawSpec, opts: &[String]) -> Result<(), String> {
                 "fast" => Some(limits::SPEED_FAST),
                 _ => parse_number(value),
             };
-            let Some(s) = speed_val.filter(|s| (limits::MIN_SPEED..=limits::MAX_SPEED).contains(s))
-            else {
+            let Some(s) = speed_val.filter(|s| (limits::MIN_SPEED..=limits::MAX_SPEED).contains(s)) else {
                 return Err(format!(
                     "speed must be slow, normal, fast or {}-{}",
                     limits::MIN_SPEED,
@@ -1048,15 +993,11 @@ where
             }
             DrawShape::Pen | DrawShape::Marker => {
                 if n % 2 != 0 || !(4..=2 + 2 * limits::MAX_INK_MOVES).contains(&n) {
-                    return Err(format!(
-                        "{verb} needs X Y then 1-{} moves DX DY",
-                        limits::MAX_INK_MOVES
-                    ));
+                    return Err(format!("{verb} needs X Y then 1-{} moves DX DY", limits::MAX_INK_MOVES));
                 }
             }
             DrawShape::Erase => {
-                let id_only =
-                    n == 0 && spec.id.is_some() && spec.color.is_none() && !spec.keep && spec.icon.is_none();
+                let id_only = n == 0 && spec.id.is_some() && spec.color.is_none() && !spec.keep && spec.icon.is_none();
                 let rect_only = n == 4 && spec.id.is_none() && spec.color.is_none() && !spec.keep;
                 if !id_only && !rect_only {
                     return Err(needs_msg(DrawShape::Erase).to_string());
@@ -1168,21 +1109,13 @@ impl DrawPlacement {
     }
 
     pub fn new(rect: Rect, points: Vec<Point>, anchor: Point) -> Self {
-        Self {
-            rect,
-            points,
-            anchor,
-        }
+        Self { rect, points, anchor }
     }
 
     pub fn offset_by(&self, dx: f64, dy: f64) -> Self {
         Self {
             rect: self.rect.offset_by(dx, dy),
-            points: self
-                .points
-                .iter()
-                .map(|p| Point::new(p.x + dx, p.y + dy))
-                .collect(),
+            points: self.points.iter().map(|p| Point::new(p.x + dx, p.y + dy)).collect(),
             anchor: Point::new(self.anchor.x + dx, self.anchor.y + dy),
         }
     }
@@ -1240,12 +1173,7 @@ pub fn place_draw(
             }
             let c = g(n[0], n[1]);
             let r = f64::from(n[2]) * m.display.width_pt / f64::from(m.shot_w.max(1));
-            Some(DrawPlacement::from_rect(Rect::new(
-                c.x - r,
-                c.y - r,
-                2.0 * r,
-                2.0 * r,
-            )))
+            Some(DrawPlacement::from_rect(Rect::new(c.x - r, c.y - r, 2.0 * r, 2.0 * r)))
         }
         DrawShape::Line | DrawShape::Arrow => {
             if n.len() != 4 {
@@ -1276,17 +1204,9 @@ pub fn place_draw(
                 pts.push(g(x, y));
             }
             let rect = bounding(&pts);
-            Some(DrawPlacement::new(
-                rect,
-                pts,
-                Point::new(rect.mid_x(), rect.max_y()),
-            ))
+            Some(DrawPlacement::new(rect, pts, Point::new(rect.mid_x(), rect.max_y())))
         }
-        DrawShape::Step
-        | DrawShape::Label
-        | DrawShape::Card
-        | DrawShape::Text
-        | DrawShape::Answer => {
+        DrawShape::Step | DrawShape::Label | DrawShape::Card | DrawShape::Text | DrawShape::Answer => {
             if n.len() != 2 {
                 return None;
             }
@@ -1307,12 +1227,7 @@ pub fn place_on_element(spec: &DrawSpec, el: Rect, bounds: Option<Rect>) -> Opti
         DrawShape::Ellipse => Some(DrawPlacement::from_rect(el.inset_by(-10.0, -8.0))),
         DrawShape::Circle => {
             let r = el.width.hypot(el.height) * 0.5 + 4.0;
-            Some(DrawPlacement::from_rect(Rect::new(
-                c.x - r,
-                c.y - r,
-                2.0 * r,
-                2.0 * r,
-            )))
+            Some(DrawPlacement::from_rect(Rect::new(c.x - r, c.y - r, 2.0 * r, 2.0 * r)))
         }
         DrawShape::Arrow => {
             let (a, b) = arrow_to_element(el, bounds, 90.0);
@@ -1349,10 +1264,7 @@ pub fn arrow_to_element(el: Rect, bounds: Option<Rect>, reach: f64) -> (Point, P
             if dx < 0.0 { el.min_x() } else { el.max_x() } + dx * reach,
             if dy < 0.0 { el.min_y() } else { el.max_y() } + dy * reach * 0.6,
         );
-        if bounds
-            .map(|b| b.inset_by(12.0, 12.0).contains_point(s))
-            .unwrap_or(true)
-        {
+        if bounds.map(|b| b.inset_by(12.0, 12.0).contains_point(s)).unwrap_or(true) {
             start = s;
             break;
         }
@@ -1689,8 +1601,8 @@ impl DrawBoard {
         let mut removed = Vec::new();
         let mut keep = Vec::with_capacity(self.items.len());
         for item in self.items.drain(..) {
-            let touches = item.place.rect.inset_by(-2.0, -2.0).intersects(rect)
-                || rect.contains_point(item.place.anchor);
+            let touches =
+                item.place.rect.inset_by(-2.0, -2.0).intersects(rect) || rect.contains_point(item.place.anchor);
             if touches {
                 removed.push(item);
             } else {
@@ -1757,10 +1669,7 @@ pub mod overlay_geometry {
 
     pub fn displays_touching(r: Rect, ds: &[DisplayRect]) -> Vec<DisplayRect> {
         let expanded = r.inset_by(-1.0, -1.0);
-        ds.iter()
-            .copied()
-            .filter(|d| d.frame().intersects(expanded))
-            .collect()
+        ds.iter().copied().filter(|d| d.frame().intersects(expanded)).collect()
     }
 
     pub fn display_for(p: Point, ds: &[DisplayRect]) -> Option<DisplayRect> {
@@ -1781,20 +1690,10 @@ pub mod overlay_geometry {
     }
 
     pub fn pixel_aligned(v: f64, scale: f64) -> f64 {
-        if scale <= 0.0 {
-            v
-        } else {
-            (v * scale).round() / scale
-        }
+        if scale <= 0.0 { v } else { (v * scale).round() / scale }
     }
 
-    pub fn place_card(
-        size: Size,
-        anchor: Option<Rect>,
-        bounds: Rect,
-        margin: f64,
-        top_inset: f64,
-    ) -> Rect {
+    pub fn place_card(size: Size, anchor: Option<Rect>, bounds: Rect, margin: f64, top_inset: f64) -> Rect {
         let area = Rect::new(
             bounds.min_x() + margin,
             bounds.min_y() + top_inset,
@@ -1803,12 +1702,7 @@ pub mod overlay_geometry {
         );
         let mut r = if let Some(a) = anchor {
             let right = Rect::new(a.max_x() + 14.0, a.min_y(), size.width, size.height);
-            let left = Rect::new(
-                a.min_x() - 14.0 - size.width,
-                a.min_y(),
-                size.width,
-                size.height,
-            );
+            let left = Rect::new(a.min_x() - 14.0 - size.width, a.min_y(), size.width, size.height);
             let below = Rect::new(a.min_x(), a.max_y() + 14.0, size.width, size.height);
             [right, left, below]
                 .into_iter()
@@ -1818,12 +1712,7 @@ pub mod overlay_geometry {
                 })
                 .unwrap_or(right)
         } else {
-            Rect::new(
-                area.max_x() - size.width,
-                area.min_y(),
-                size.width,
-                size.height,
-            )
+            Rect::new(area.max_x() - size.width, area.min_y(), size.width, size.height)
         };
         r.x = r.min_x().max(area.min_x()).min(area.max_x() - size.width);
         r.y = r
@@ -1843,9 +1732,7 @@ pub enum OwnWindowFilter {
 impl OwnWindowFilter {
     pub fn choose(include_own: bool, draw_visible: bool, draw_windows: Vec<u32>) -> Self {
         match (include_own, draw_visible) {
-            (false, true) => Self::ExcludeApp {
-                except: draw_windows,
-            },
+            (false, true) => Self::ExcludeApp { except: draw_windows },
             (false, false) => Self::ExcludeApp { except: Vec::new() },
             (true, true) => Self::ExcludeWindows(Vec::new()),
             (true, false) => Self::ExcludeWindows(draw_windows),
@@ -1904,9 +1791,7 @@ impl AnswerBlock {
                 continue;
             }
             let hashes = line.bytes().take_while(|&b| b == b'#').count();
-            if (1..=3).contains(&hashes)
-                && line[hashes..].starts_with(char::is_whitespace)
-            {
+            if (1..=3).contains(&hashes) && line[hashes..].starts_with(char::is_whitespace) {
                 flush(&mut para, &mut out);
                 out.push(Self::Heading {
                     level: hashes,

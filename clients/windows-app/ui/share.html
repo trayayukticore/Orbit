@@ -1,31 +1,27 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <title>Before Orbit starts</title>
   <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="app.css">
-  <style>
-    body { background: var(--surface); }
-    main { padding: 24px 28px; display: flex; flex-direction: column; gap: 12px; }
-  </style>
 </head>
-<body>
-  <main aria-label="Data sharing disclosure">
-    <div class="row" style="gap:10px;">
-      <img class="mark-logo" style="width:28px;height:28px;" src="orbit-logo.png" alt="" aria-hidden="true">
+<body class="page-surface">
+  <main class="share-main" aria-label="Data sharing disclosure">
+    <div class="row gap-10">
+      <img class="mark-logo-lg" src="orbit-logo.png" alt="" aria-hidden="true">
       <h1 class="title">Before Orbit starts</h1>
     </div>
-    <p id="disclosure-body" class="selectable" style="margin:0;"></p>
-    <p id="disclosure-new" class="headline hidden" style="margin:0;"></p>
+    <p id="disclosure-body" class="selectable no-margin"></p>
+    <p id="disclosure-new" class="headline no-margin hidden"></p>
     <div id="private-picker" class="row hidden">
       <label for="sel-private-app" class="muted">App to share</label>
-      <select id="sel-private-app" class="field-input" style="width:220px;">
+      <select id="sel-private-app" class="field-input w-220">
         <option value="">Pick an app</option>
       </select>
     </div>
-    <p id="share-hint" class="muted" style="margin:0;font-size:12px;"></p>
-    <div class="row" style="margin-top:6px;">
+    <p id="share-hint" class="muted small-text no-margin"></p>
+    <div class="row mt-6">
       <button id="btn-accept" class="btn btn-primary" type="button">I understand</button>
       <button id="btn-toggle-private" class="btn-link" type="button">Use Private mode instead</button>
     </div>

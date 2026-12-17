@@ -16,12 +16,10 @@ use windows::Win32::Graphics::Dxgi::Common::{
 };
 use windows::Win32::Graphics::Dxgi::{
     DXGI_PRESENT, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT,
-    DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIFactory2,
-    IDXGISurface, IDXGISwapChain1, IDXGISwapChain2,
+    DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIFactory2, IDXGISurface, IDXGISwapChain1,
+    IDXGISwapChain2,
 };
-use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
-};
+use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::WaitForSingleObject;
@@ -30,15 +28,13 @@ use windows::Win32::UI::Accessibility::{
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, GetCursorPos, GetWindowLongW,
-    HWND_TOPMOST, LWA_ALPHA, MF_STRING, MSG, PM_REMOVE, PeekMessageW, RegisterClassW,
-    SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SW_SHOWNA, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetLayeredWindowAttributes, SetWindowDisplayAffinity,
-    SetWindowLongW, SetWindowPos, ShowWindow, SystemParametersInfoW, TPM_RETURNCMD,
-    TrackPopupMenu, TranslateMessage, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_DISPLAYCHANGE,
-    WM_DPICHANGED, WM_LBUTTONDOWN, WM_RBUTTONUP, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow, DispatchMessageW,
+    EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, GetCursorPos, GetWindowLongW, HWND_TOPMOST, LWA_ALPHA, MF_STRING, MSG,
+    PM_REMOVE, PeekMessageW, RegisterClassW, SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SW_SHOWNA,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetLayeredWindowAttributes, SetWindowDisplayAffinity,
+    SetWindowLongW, SetWindowPos, ShowWindow, SystemParametersInfoW, TPM_RETURNCMD, TrackPopupMenu, TranslateMessage,
+    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONDOWN, WM_RBUTTONUP, WNDCLASSW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::{Interface, w};
 
@@ -81,24 +77,19 @@ pub fn run_overlay_thread(rx: Receiver<OverlayCommand>, evt_tx: Sender<OverlayEv
     let start = Instant::now();
 
     let Ok(renderer) = D2dRenderer::new() else {
-        let _ = evt_tx.send(OverlayEvent::Error(
-            "Direct2D overlay initialization failed".into(),
-        ));
+        let _ = evt_tx.send(OverlayEvent::Error("Direct2D overlay initialization failed".into()));
         unsafe { CoUninitialize() };
         return;
     };
 
-    let dcomp: IDCompositionDevice =
-        match unsafe { DCompositionCreateDevice(&renderer.dxgi_device) } {
-            Ok(d) => d,
-            Err(e) => {
-                let _ = evt_tx.send(OverlayEvent::Error(format!(
-                    "DirectCompositionCreateDevice: {e}"
-                )));
-                unsafe { CoUninitialize() };
-                return;
-            }
-        };
+    let dcomp: IDCompositionDevice = match unsafe { DCompositionCreateDevice(&renderer.dxgi_device) } {
+        Ok(d) => d,
+        Err(e) => {
+            let _ = evt_tx.send(OverlayEvent::Error(format!("DirectCompositionCreateDevice: {e}")));
+            unsafe { CoUninitialize() };
+            return;
+        }
+    };
 
     let dxgi_adapter = match unsafe { renderer.dxgi_device.GetAdapter() } {
         Ok(a) => a,
@@ -156,6 +147,7 @@ pub fn run_overlay_thread(rx: Receiver<OverlayCommand>, evt_tx: Sender<OverlayEv
                 }
                 OverlayCommand::SetMicLevel(lv) => model.set_mic_level(lv),
                 OverlayCommand::SetVisible(v) => model.visible = v,
+                OverlayCommand::SetRobotMode(r) => model.robot_mode = r,
                 OverlayCommand::SetFollowCursor(f) => model.follow_pointer = f,
                 OverlayCommand::SetSpeed(sp) => model.speed = sp,
                 OverlayCommand::SetVisibleToModel(v) => {
@@ -179,10 +171,7 @@ pub fn run_overlay_thread(rx: Receiver<OverlayCommand>, evt_tx: Sender<OverlayEv
                 OverlayCommand::RippleAt(pt) => {
                     model.ripple = Some((pt, now_s));
                 }
-                OverlayCommand::Say {
-                    text,
-                    is_transcript,
-                } => {
+                OverlayCommand::Say { text, is_transcript } => {
                     if is_transcript {
                         model.transcript(&text, now_s);
                     } else {
@@ -190,11 +179,7 @@ pub fn run_overlay_thread(rx: Receiver<OverlayCommand>, evt_tx: Sender<OverlayEv
                     }
                 }
                 OverlayCommand::ClearBubble => model.bubble = None,
-                OverlayCommand::AskConfirm {
-                    id,
-                    summary,
-                    total_s,
-                } => {
+                OverlayCommand::AskConfirm { id, summary, total_s } => {
                     for out in model.request_confirm(&id, &summary, total_s, now_s) {
                         forward_buddy_output(&evt_tx, out);
                     }
@@ -215,8 +200,7 @@ pub fn run_overlay_thread(rx: Receiver<OverlayCommand>, evt_tx: Sender<OverlayEv
         }
 
         if FOREGROUND_CHANGED.swap(false, Ordering::SeqCst)
-            || (model.confirm.is_some()
-                && last_present.duration_since(last_topmost_reassert) >= Duration::from_secs(1))
+            || (model.confirm.is_some() && last_present.duration_since(last_topmost_reassert) >= Duration::from_secs(1))
         {
             last_topmost_reassert = Instant::now();
             for surf in &surfaces {
@@ -250,12 +234,7 @@ pub fn run_overlay_thread(rx: Receiver<OverlayCommand>, evt_tx: Sender<OverlayEv
         for item in &draw_board.items {
             if !item.gone(now_s) {
                 let bb = item.place.rect;
-                drawing_hits.push(RectF::new(
-                    bb.x as f32,
-                    bb.y as f32,
-                    bb.width as f32,
-                    bb.height as f32,
-                ));
+                drawing_hits.push(RectF::new(bb.x as f32, bb.y as f32, bb.width as f32, bb.height as f32));
             }
         }
         let mut all_interactive_global = Vec::new();
@@ -377,9 +356,7 @@ fn handle_left_click(
         let ly = gy - surf.monitor.y as f32;
         match &lay.pill {
             PillLayout::Confirm {
-                cancel_rect,
-                now_rect,
-                ..
+                cancel_rect, now_rect, ..
             } => {
                 if now_rect.contains(lx, ly) {
                     for out in model.answer_confirm(true, now_s) {
@@ -406,9 +383,7 @@ fn handle_left_click(
     for item in draw_board.items.iter().rev() {
         if !item.gone(now_s) {
             let bb = item.place.rect;
-            if RectF::new(bb.x as f32, bb.y as f32, bb.width as f32, bb.height as f32)
-                .contains(gx, gy)
-            {
+            if RectF::new(bb.x as f32, bb.y as f32, bb.width as f32, bb.height as f32).contains(gx, gy) {
                 let _ = evt_tx.send(OverlayEvent::DismissDrawing(item.id.clone()));
                 return;
             }
@@ -416,13 +391,7 @@ fn handle_left_click(
     }
 }
 
-fn handle_right_click(
-    hwnd: HWND,
-    pt: POINT,
-    draw_board: &DrawBoard,
-    now_s: f64,
-    evt_tx: &Sender<OverlayEvent>,
-) {
+fn handle_right_click(hwnd: HWND, pt: POINT, draw_board: &DrawBoard, now_s: f64, evt_tx: &Sender<OverlayEvent>) {
     let gx = pt.x as f32;
     let gy = pt.y as f32;
     let hit = draw_board.items.iter().rev().find(|item| {
@@ -510,9 +479,7 @@ fn rebuild_monitors(
     let monitors = enumerate_monitors();
     let mut out = Vec::with_capacity(monitors.len());
     for mon in monitors {
-        if let Ok(surf) =
-            create_monitor_surface(mon, renderer, dcomp, dxgi_factory, visible_to_model)
-        {
+        if let Ok(surf) = create_monitor_surface(mon, renderer, dcomp, dxgi_factory, visible_to_model) {
             out.push(surf);
         }
     }
@@ -565,10 +532,7 @@ fn create_monitor_surface(
         Height: monitor.height.max(1) as u32,
         Format: DXGI_FORMAT_B8G8R8A8_UNORM,
         Stereo: false.into(),
-        SampleDesc: DXGI_SAMPLE_DESC {
-            Count: 1,
-            Quality: 0,
-        },
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
         BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
         BufferCount: 2,
         Scaling: windows::Win32::Graphics::Dxgi::DXGI_SCALING_STRETCH,
@@ -577,10 +541,8 @@ fn create_monitor_surface(
         Flags: DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT.0 as u32,
     };
 
-    let swap_chain = unsafe {
-        dxgi_factory.CreateSwapChainForComposition(&renderer.d3d_device, &desc, None)
-    }
-    .map_err(|e| format!("CreateSwapChainForComposition: {e}"))?;
+    let swap_chain = unsafe { dxgi_factory.CreateSwapChainForComposition(&renderer.d3d_device, &desc, None) }
+        .map_err(|e| format!("CreateSwapChainForComposition: {e}"))?;
 
     let latency_waitable = if let Ok(sc2) = swap_chain.cast::<IDXGISwapChain2>() {
         unsafe {
@@ -591,10 +553,9 @@ fn create_monitor_surface(
         HANDLE::default()
     };
 
-    let dcomp_target = unsafe { dcomp.CreateTargetForHwnd(hwnd, true) }
-        .map_err(|e| format!("CreateTargetForHwnd: {e}"))?;
-    let dcomp_visual =
-        unsafe { dcomp.CreateVisual() }.map_err(|e| format!("CreateVisual: {e}"))?;
+    let dcomp_target =
+        unsafe { dcomp.CreateTargetForHwnd(hwnd, true) }.map_err(|e| format!("CreateTargetForHwnd: {e}"))?;
+    let dcomp_visual = unsafe { dcomp.CreateVisual() }.map_err(|e| format!("CreateVisual: {e}"))?;
     unsafe {
         dcomp_visual
             .SetContent(&swap_chain)
@@ -693,12 +654,7 @@ unsafe extern "system" fn foreground_winevent_proc(
     FOREGROUND_CHANGED.store(true, Ordering::Relaxed);
 }
 
-unsafe extern "system" fn overlay_wnd_proc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> LRESULT {
+unsafe extern "system" fn overlay_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         WM_DISPLAYCHANGE | WM_DPICHANGED => {
             REBUILD_MONITORS.store(true, Ordering::Relaxed);

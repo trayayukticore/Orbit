@@ -126,8 +126,7 @@ pub fn list(names: &[String]) -> String {
     }
 }
 
-pub const MEMORY_SENT: &str =
-    "Memory is on: your requests also carry a short list of your recent tasks and stated preferences, kept only on this PC in %LOCALAPPDATA%\\Orbit.";
+pub const MEMORY_SENT: &str = "Memory is on: your requests also carry a short list of your recent tasks and stated preferences, kept only on this PC in %LOCALAPPDATA%\\Orbit.";
 pub const MEMORY_LOCAL: &str =
     "Memory is on: your recent tasks and stated preferences stay on this PC in %LOCALAPPDATA%\\Orbit.";
 pub const YELLOW_BORDER_NOTE: &str = "Windows draws a yellow border around what is shared.";
@@ -148,7 +147,9 @@ pub fn first_run(recipients_list: &[String], voice_local: bool, memory_on: bool)
             "Orbit sends your screen and the text of the app you are using to {who}, while it is running. Your voice stays on this PC."
         )
     } else {
-        format!("Orbit sends your screen, your voice and the text of the app you are using to {who}, while it is running.")
+        format!(
+            "Orbit sends your screen, your voice and the text of the app you are using to {who}, while it is running."
+        )
     };
     if memory_on {
         format!("{base} {MEMORY_SENT}")
@@ -157,7 +158,12 @@ pub fn first_run(recipients_list: &[String], voice_local: bool, memory_on: bool)
     }
 }
 
-pub fn menu_bar_title(capture: CaptureMode, target_app: Option<&str>, recipients_list: &[String], active: bool) -> String {
+pub fn menu_bar_title(
+    capture: CaptureMode,
+    target_app: Option<&str>,
+    recipients_list: &[String],
+    active: bool,
+) -> String {
     let app = target_app.filter(|s| !s.is_empty());
     if capture == CaptureMode::App && app.is_none() {
         return "Private: no app picked".into();
@@ -182,7 +188,11 @@ pub fn indicator(
     active: bool,
     voice_local: bool,
 ) -> String {
-    let stays = if voice_local { "; your voice stays on this PC" } else { "" };
+    let stays = if voice_local {
+        "; your voice stays on this PC"
+    } else {
+        ""
+    };
     match capture {
         CaptureMode::Screen => {
             if recipients_list.is_empty() {
@@ -267,7 +277,14 @@ mod tests {
 
     #[test]
     fn recipients_and_consent_cover_routed_and_live_models() {
-        let r = recipients("openrouter", Some("google/gemini-3.1-flash-lite"), Some("openai-realtime:x"), true, None, false);
+        let r = recipients(
+            "openrouter",
+            Some("google/gemini-3.1-flash-lite"),
+            Some("openai-realtime:x"),
+            true,
+            None,
+            false,
+        );
         assert_eq!(r, vec!["OpenRouter (Google model)".to_string(), "OpenAI".to_string()]);
         let mut c = Consent::default();
         assert!(!c.covers(&[]));
@@ -284,6 +301,9 @@ mod tests {
             menu_bar_title(CaptureMode::Screen, None, &r, false),
             "Shared with OpenAI when you ask"
         );
-        assert_eq!(menu_bar_title(CaptureMode::Screen, None, &[], false), "Stays on this PC");
+        assert_eq!(
+            menu_bar_title(CaptureMode::Screen, None, &[], false),
+            "Stays on this PC"
+        );
     }
 }

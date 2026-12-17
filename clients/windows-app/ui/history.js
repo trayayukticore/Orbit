@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  const ui = window.FreefallUI;
+  const ui = window.OrbitUI || window.FreefallUI;
   let allTasks = [];
   let selectedId = null;
   let query = "";
@@ -22,7 +22,7 @@
         "aria-selected": t.id === selectedId ? "true" : "false"
       }, [
         ui.el("span", { class: "caption", text: t.state === "done" ? "✓" : t.state === "active" ? "•" : "✕" }),
-        ui.el("span", { text: t.title, style: "flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" }),
+        ui.el("span", { class: "flex-1 trunc", text: t.title }),
         ui.el("span", { class: "mono muted", text: t.duration_text || "" })
       ]);
       btn.addEventListener("click", function () { selectedId = t.id; render(); });
@@ -51,29 +51,19 @@
     const steps = chosen.steps || [];
     const maxTotal = Math.max(1, ...steps.map(function (s) { return s.total_ms || 0; }));
     steps.forEach(function (s, idx) {
-      const bar = ui.el("div", { class: "clock-bar" });
-      [
-        [s.see, "var(--ink-3)"],
-        [s.send, "var(--ink-3)"],
-        [s.think, "var(--canopy)"],
-        [s.act, "var(--canopy-hi)"],
-        [s.app, "var(--sky)"],
-        [s.check, "var(--sky)"]
-      ].forEach(function (seg) {
-        if (seg[0] && seg[0] > 0) {
-          const piece = document.createElement("span");
-          piece.style.width = ((seg[0] / maxTotal) * 100).toFixed(1) + "%";
-          piece.style.background = seg[1];
-          bar.appendChild(piece);
-        }
+      const total = Math.max(0, Number(s.total_ms || 0));
+      const prog = ui.el("progress", {
+        class: "clock-progress",
+        max: String(maxTotal),
+        value: String(total)
       });
-      const row = ui.el("div", { style: "padding:10px 12px;" + (idx > 0 ? "border-top:1px solid var(--hairline);" : "") }, [
-        ui.el("div", { class: "row", style: "margin-bottom:4px;" }, [
+      const row = ui.el("div", { class: idx > 0 ? "hist-step-item-sep" : "hist-step-item" }, [
+        ui.el("div", { class: "row mb-4" }, [
           ui.el("span", { class: "mono muted", text: String(idx + 1) }),
-          ui.el("span", { text: s.text || s.line, style: "flex:1;" }),
+          ui.el("span", { class: "flex-1", text: s.text || s.line }),
           ui.el("span", { class: "mono muted", text: s.duration_text || "" })
         ]),
-        bar
+        prog
       ]);
       stepsEl.appendChild(row);
     });
@@ -110,4 +100,12 @@
       selectedId = null;
     }
   });
+
+  const clearBtn = ui.byId("btn-clear-history");
+  if (clearBtn) {
+    clearBtn.addEventListener("click", function () {
+      selectedId = null;
+      ui.post("clear_history", {});
+    });
+  }
 })();

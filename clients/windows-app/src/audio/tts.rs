@@ -159,17 +159,14 @@ fn synthesize_wav_samples(
     let input = stream
         .GetInputStreamAt(0)
         .map_err(|e| format!("GetInputStreamAt: {e}"))?;
-    let reader =
-        DataReader::CreateDataReader(&input).map_err(|e| format!("CreateDataReader: {e}"))?;
+    let reader = DataReader::CreateDataReader(&input).map_err(|e| format!("CreateDataReader: {e}"))?;
     let loaded = reader
         .LoadAsync(size as u32)
         .map_err(|e| format!("LoadAsync: {e}"))?
         .join()
         .map_err(|e| format!("LoadAsync await: {e}"))?;
     let mut bytes = vec![0u8; loaded as usize];
-    reader
-        .ReadBytes(&mut bytes)
-        .map_err(|e| format!("ReadBytes: {e}"))?;
+    reader.ReadBytes(&mut bytes).map_err(|e| format!("ReadBytes: {e}"))?;
     let decoded = parse_wav_pcm(&bytes)?;
     Ok(decoded.samples_mono_24k)
 }

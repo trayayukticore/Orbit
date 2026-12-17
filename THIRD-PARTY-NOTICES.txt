@@ -1,0 +1,36 @@
+Orbit (Traya Yukti Core) — Third-Party Software Notices and Licenses
+=========================================================================
+
+Orbit incorporates open-source software components listed below. All upstream
+license terms and copyright notices are preserved.
+
+1. Core Upstream Heritage
+-------------------------
+- Freefall (MIT License): Python brain, protocol v1 specification, Rust core,
+  and platform backends. Copyright (c) Freefall contributors.
+  See LICENSE in the repository root for full MIT license text.
+
+2. Microsoft WebView2 SDK / Runtime
+-----------------------------------
+- Microsoft Edge WebView2 Loader (WebView2Loader.dll) and WebView2 COM bindings
+  are redistributed per the Microsoft Edge WebView2 SDK redistribution terms.
+
+3. Rust Crate Dependencies (clients/Cargo.lock)
+-----------------------------------------------
+- windows / windows-core / windows-result / windows-strings (MIT OR Apache-2.0)
+- webview2-com / webview2-com-sys (MIT)
+- serde / serde_json (MIT OR Apache-2.0)
+- tungstenite (MIT OR Apache-2.0)
+- sha2 / digest / hmac / ed25519-dalek / rand (MIT OR Apache-2.0 / BSD-3-Clause)
+- rubato (MIT)
+- image / png / jpeg-encoder (MIT OR Apache-2.0)
+- clap / thiserror / tracing (MIT OR Apache-2.0)
+
+4. Python Runtime & Packages (pyproject.toml)
+---------------------------------------------
+- Python 3.12 runtime (Python Software Foundation License v2)
+- mcp, uvicorn, starlette, pydantic, httpx, websockets, pillow, mss,
+  cryptography, pyjwt, click, jsonschema, python-dotenv, python-socks,
+  msgpack, certifi, anyio, h11, httpcore, idna, typing-extensions
+  (respective MIT, BSD-3-Clause, Apache-2.0, MPL-2.0 licenses as published
+  by each package in site-packages/*.dist-info).

@@ -1,8 +1,7 @@
 //! HKCU Run autostart management honoring Windows `StartupApproved\Run`.
 
 pub const RUN_KEY_PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-pub const STARTUP_APPROVED_PATH: &str =
-    r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+pub const STARTUP_APPROVED_PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 pub const VALUE_NAME: &str = "Orbit";
 
 pub fn run_command_line(exe_path: &str) -> String {
@@ -19,8 +18,8 @@ pub fn startup_approved_enabled(blob: &[u8]) -> bool {
 mod imp {
     use super::*;
     use windows::Win32::System::Registry::{
-        HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_BINARY, REG_SZ, RegCloseKey,
-        RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+        HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_BINARY, REG_SZ, RegCloseKey, RegDeleteValueW,
+        RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
     };
     use windows::core::PCWSTR;
 
@@ -130,13 +129,7 @@ mod imp {
                 .is_ok()
                 {
                     let enabled_blob: [u8; 12] = [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-                    let _ = RegSetValueExW(
-                        app_key,
-                        PCWSTR(val.as_ptr()),
-                        Some(0),
-                        REG_BINARY,
-                        Some(&enabled_blob),
-                    );
+                    let _ = RegSetValueExW(app_key, PCWSTR(val.as_ptr()), Some(0), REG_BINARY, Some(&enabled_blob));
                     let _ = RegCloseKey(app_key);
                 }
             }

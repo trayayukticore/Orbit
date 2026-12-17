@@ -1,10 +1,10 @@
 (function () {
   "use strict";
-  const ui = window.FreefallUI;
+  const ui = window.OrbitUI || window.FreefallUI;
   let state = null;
 
   const STEP_META = {
-    agent: { title: "Pick your model", subtitle: "Choose the AI provider you already use, or Demo for an offline tour.", primary: "Continue" },
+    agent: { title: "Welcome to Orbit", subtitle: "Control your desktop with your voice. Pick a model or try Demo offline.", primary: "Get Started" },
     share: { title: "What Orbit shares", subtitle: "Read once before any frame leaves this PC.", primary: "I understand" },
     permissions: { title: "Check safety and capture", subtitle: "Verify your emergency stop and local capture before running tasks.", primary: "Continue" },
     voice: { title: "Talk when you want", subtitle: "Hold your talk shortcut from any app.", primary: "Continue" },
@@ -66,9 +66,16 @@
   ui.byId("ob-save-key").addEventListener("click", function () {
     const val = ui.byId("ob-key").value.trim();
     if (!val || !state) return;
-    ui.post("save_key", { provider: state.provider, key: val });
+    ui.post("save_key", { provider: state.provider, key: val, force: false });
     ui.byId("ob-key").value = "";
   });
+  const demoBtn = ui.byId("ob-try-demo");
+  if (demoBtn) {
+    demoBtn.addEventListener("click", function () {
+      ui.post("update_settings", { provider: "Demo", reset_default_model: true });
+      ui.post("onboarding_action", { action: "primary" });
+    });
+  }
   ui.byId("ob-toggle-private").addEventListener("click", function () {
     const next = state && state.capture_mode === "app" ? "screen" : "app";
     ui.post("set_privacy", { capture_mode: next, private_app: state ? state.private_app : "" });

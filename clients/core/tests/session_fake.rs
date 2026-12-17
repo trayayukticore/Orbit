@@ -635,8 +635,8 @@ fn client_state_never_names_another_app() {
 
 #[test]
 fn confirm_ask_blocks_acting_until_reply_or_timeout_or_stop() {
-    use std::sync::{Arc, Mutex};
     use freefall_client_core::{UiCommand, UiEvent, UiSink};
+    use std::sync::{Arc, Mutex};
 
     struct VecSink(Arc<Mutex<Vec<UiEvent>>>);
     impl UiSink for VecSink {
@@ -667,7 +667,13 @@ fn confirm_ask_blocks_acting_until_reply_or_timeout_or_stop() {
     c.pump(T).unwrap();
     assert!(c.has_pending_confirm());
     assert!(brain.idle());
-    assert!(events.lock().unwrap().iter().any(|e| matches!(e, UiEvent::Confirm { id, .. } if id == "cf1")));
+    assert!(
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| matches!(e, UiEvent::Confirm { id, .. } if id == "cf1"))
+    );
 
     c.capture_once().unwrap();
     let _ = brain.expect("media");
@@ -746,7 +752,10 @@ fn poll_stream_keeps_16_mappings_and_enforces_guard() {
     freefall_client_core::backend::CaptureStream::start(&mut stream, &c.cfg.scope).unwrap();
     assert!(c.poll_stream(&mut stream).unwrap());
     assert_eq!(brain.expect("media")["seq"], json!(1));
-    assert_eq!(brain.expect("media.frame.meta")["changed_rect"], json!([0, 0, 1280, 800]));
+    assert_eq!(
+        brain.expect("media.frame.meta")["changed_rect"],
+        json!([0, 0, 1280, 800])
+    );
     assert_eq!(brain.expect("ax.elements")["frame_seq"], json!(1));
 
     assert!(c.poll_stream(&mut stream).unwrap());

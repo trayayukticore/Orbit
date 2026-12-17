@@ -9,17 +9,35 @@ pub fn embedded_asset(path: &str) -> Option<(&'static str, &'static [u8])> {
     match clean {
         "tokens.css" => Some(("text/css; charset=utf-8", include_bytes!("../ui/tokens.css"))),
         "app.css" => Some(("text/css; charset=utf-8", include_bytes!("../ui/app.css"))),
-        "common.js" => Some(("application/javascript; charset=utf-8", include_bytes!("../ui/common.js"))),
+        "common.js" => Some((
+            "application/javascript; charset=utf-8",
+            include_bytes!("../ui/common.js"),
+        )),
         "popover.html" => Some(("text/html; charset=utf-8", include_bytes!("../ui/popover.html"))),
-        "popover.js" => Some(("application/javascript; charset=utf-8", include_bytes!("../ui/popover.js"))),
+        "popover.js" => Some((
+            "application/javascript; charset=utf-8",
+            include_bytes!("../ui/popover.js"),
+        )),
         "settings.html" => Some(("text/html; charset=utf-8", include_bytes!("../ui/settings.html"))),
-        "settings.js" => Some(("application/javascript; charset=utf-8", include_bytes!("../ui/settings.js"))),
+        "settings.js" => Some((
+            "application/javascript; charset=utf-8",
+            include_bytes!("../ui/settings.js"),
+        )),
         "onboarding.html" => Some(("text/html; charset=utf-8", include_bytes!("../ui/onboarding.html"))),
-        "onboarding.js" => Some(("application/javascript; charset=utf-8", include_bytes!("../ui/onboarding.js"))),
+        "onboarding.js" => Some((
+            "application/javascript; charset=utf-8",
+            include_bytes!("../ui/onboarding.js"),
+        )),
         "history.html" => Some(("text/html; charset=utf-8", include_bytes!("../ui/history.html"))),
-        "history.js" => Some(("application/javascript; charset=utf-8", include_bytes!("../ui/history.js"))),
+        "history.js" => Some((
+            "application/javascript; charset=utf-8",
+            include_bytes!("../ui/history.js"),
+        )),
         "share.html" => Some(("text/html; charset=utf-8", include_bytes!("../ui/share.html"))),
-        "share.js" => Some(("application/javascript; charset=utf-8", include_bytes!("../ui/share.js"))),
+        "share.js" => Some((
+            "application/javascript; charset=utf-8",
+            include_bytes!("../ui/share.js"),
+        )),
         "orbit-logo.png" => Some(("image/png", include_bytes!("../assets/orbit-logo.png"))),
         _ => None,
     }
@@ -32,18 +50,16 @@ mod imp {
     use std::sync::mpsc;
 
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        COREWEBVIEW2_COLOR, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
-        CreateCoreWebView2EnvironmentWithOptions, GetAvailableCoreWebView2BrowserVersionString,
-        ICoreWebView2, ICoreWebView2Controller, ICoreWebView2Controller2, ICoreWebView2Environment,
-        ICoreWebView2Settings3,
+        COREWEBVIEW2_COLOR, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, CreateCoreWebView2EnvironmentWithOptions,
+        GetAvailableCoreWebView2BrowserVersionString, ICoreWebView2, ICoreWebView2Controller, ICoreWebView2Controller2,
+        ICoreWebView2Environment, ICoreWebView2Settings3,
     };
     use webview2_com::{
-        CoTaskMemPWSTR, CreateCoreWebView2ControllerCompletedHandler,
-        CreateCoreWebView2EnvironmentCompletedHandler, NavigationStartingEventHandler,
-        NewWindowRequestedEventHandler, WebMessageReceivedEventHandler,
+        CoTaskMemPWSTR, CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
+        NavigationStartingEventHandler, NewWindowRequestedEventHandler, WebMessageReceivedEventHandler,
         WebResourceRequestedEventHandler, wait_with_pump,
     };
-    use windows::Win32::Foundation::{HWND, HGLOBAL, RECT};
+    use windows::Win32::Foundation::{HGLOBAL, HWND, RECT};
     use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
     use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
     use windows::core::{Interface, PCWSTR, PWSTR};
@@ -76,8 +92,7 @@ mod imp {
             let _ = secrets::ensure_private_dir(&user_data);
             let env = create_environment(&user_data)?;
             let controller = create_controller(&env, parent)?;
-            let webview = unsafe { controller.CoreWebView2() }
-                .map_err(|e| format!("CoreWebView2: {e}"))?;
+            let webview = unsafe { controller.CoreWebView2() }.map_err(|e| format!("CoreWebView2: {e}"))?;
 
             // Configure background color & size.
             let mut rc = RECT::default();
@@ -120,10 +135,7 @@ mod imp {
                 .collect();
             unsafe {
                 webview
-                    .AddWebResourceRequestedFilter(
-                        PCWSTR(filter.as_ptr()),
-                        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
-                    )
+                    .AddWebResourceRequestedFilter(PCWSTR(filter.as_ptr()), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)
                     .map_err(|e| format!("AddWebResourceRequestedFilter: {e}"))?;
 
                 let env_for_res = env.clone();
@@ -153,9 +165,7 @@ mod imp {
                                 }
                             };
                             let stream = bytes_to_stream(bytes)?;
-                            let headers = format!(
-                                "Content-Type: {mime}\r\nCache-Control: no-store\r\n{CSP_HEADER}"
-                            );
+                            let headers = format!("Content-Type: {mime}\r\nCache-Control: no-store\r\n{CSP_HEADER}");
                             let resp = env_for_res.CreateWebResourceResponse(
                                 &stream,
                                 200,
@@ -271,35 +281,25 @@ mod imp {
     fn create_environment(user_data: &Path) -> Result<ICoreWebView2Environment, String> {
         let (tx, rx) = mpsc::channel();
         let dir_w = wide_z(&user_data.to_string_lossy());
-        let handler =
-            CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |res, env| {
-                let _ = tx.send(res.and_then(|()| env.ok_or_else(windows::core::Error::empty)));
-                Ok(())
-            }));
+        let handler = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |res, env| {
+            let _ = tx.send(res.and_then(|()| env.ok_or_else(windows::core::Error::empty)));
+            Ok(())
+        }));
         unsafe {
-            CreateCoreWebView2EnvironmentWithOptions(
-                PCWSTR::null(),
-                PCWSTR(dir_w.as_ptr()),
-                None,
-                &handler,
-            )
-            .map_err(|e| format!("CreateCoreWebView2EnvironmentWithOptions: {e}"))?;
+            CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), PCWSTR(dir_w.as_ptr()), None, &handler)
+                .map_err(|e| format!("CreateCoreWebView2EnvironmentWithOptions: {e}"))?;
         }
         wait_with_pump(rx)
             .map_err(|e| format!("WebView2 wait: {e}"))?
             .map_err(|e| format!("WebView2 runtime unavailable: {e}"))
     }
 
-    fn create_controller(
-        env: &ICoreWebView2Environment,
-        parent: HWND,
-    ) -> Result<ICoreWebView2Controller, String> {
+    fn create_controller(env: &ICoreWebView2Environment, parent: HWND) -> Result<ICoreWebView2Controller, String> {
         let (tx, rx) = mpsc::channel();
-        let handler =
-            CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |res, ctrl| {
-                let _ = tx.send(res.and_then(|()| ctrl.ok_or_else(windows::core::Error::empty)));
-                Ok(())
-            }));
+        let handler = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |res, ctrl| {
+            let _ = tx.send(res.and_then(|()| ctrl.ok_or_else(windows::core::Error::empty)));
+            Ok(())
+        }));
         unsafe {
             env.CreateCoreWebView2Controller(parent, &handler)
                 .map_err(|e| format!("CreateCoreWebView2Controller: {e}"))?;
@@ -351,8 +351,42 @@ mod tests {
     #[test]
     fn csp_blocks_network_connections_and_unknown_assets_return_none() {
         assert!(CSP_HEADER.contains("connect-src 'none'"));
+        assert!(CSP_HEADER.contains("style-src 'self'"));
+        assert!(!CSP_HEADER.contains("unsafe-inline"));
         assert!(embedded_asset("popover.html").is_some());
         assert!(embedded_asset("orbit-logo.png").is_some());
         assert!(embedded_asset("../../../etc/passwd").is_none());
+    }
+
+    #[test]
+    fn embedded_html_and_js_have_no_inline_styles() {
+        for name in [
+            "popover.html",
+            "settings.html",
+            "onboarding.html",
+            "history.html",
+            "share.html",
+            "common.js",
+            "popover.js",
+            "settings.js",
+            "onboarding.js",
+            "history.js",
+            "share.js",
+        ] {
+            let (_, bytes) = embedded_asset(name).unwrap_or_else(|| panic!("missing asset {name}"));
+            let text = std::str::from_utf8(bytes).expect("utf-8 asset");
+            assert!(
+                !text.contains("<style"),
+                "inline <style> tag forbidden by strict CSP in {name}"
+            );
+            assert!(
+                !text.contains("style="),
+                "inline style= attribute forbidden by strict CSP in {name}"
+            );
+            assert!(
+                !text.contains("style:") && !text.contains(".style."),
+                "inline DOM style property assignment forbidden by strict CSP in {name}"
+            );
+        }
     }
 }

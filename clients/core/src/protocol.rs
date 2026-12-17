@@ -90,14 +90,7 @@ pub const BRAIN_TO_CLIENT: [&str; 15] = [
 /// Capabilities the headless skeleton implements. Desktop clients add
 /// `live`, `voice.out`, `draw`, and `draw.visible`.
 pub const CAPABILITIES: [&str; 2] = ["ax.query", "ax.elements"];
-pub const DESKTOP_CAPABILITIES: [&str; 6] = [
-    "ax.query",
-    "ax.elements",
-    "live",
-    "voice.out",
-    "draw",
-    "draw.visible",
-];
+pub const DESKTOP_CAPABILITIES: [&str; 6] = ["ax.query", "ax.elements", "live", "voice.out", "draw", "draw.visible"];
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]

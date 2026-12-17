@@ -51,8 +51,8 @@ mod imp {
 
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::Graphics::Dwm::{
-        DWM_SYSTEMBACKDROP_TYPE, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_WINDOW_CORNER_PREFERENCE,
-        DWMSBT_MAINWINDOW, DWMSBT_TRANSIENTWINDOW, DWMWCP_ROUND, DwmSetWindowAttribute,
+        DWM_SYSTEMBACKDROP_TYPE, DWMSBT_MAINWINDOW, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Registry::{
@@ -61,11 +61,10 @@ mod imp {
     use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
     use windows::Win32::UI::HiDpi::GetDpiForWindow;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetWindowLongPtrW,
-        HWND_TOPMOST, LoadIconW, RegisterClassW, SPI_GETHIGHCONTRAST, SW_HIDE, SW_SHOWNORMAL,
-        SWP_NOACTIVATE, SetForegroundWindow, SetWindowDisplayAffinity, SetWindowLongPtrW,
-        SetWindowPos, ShowWindow, SystemParametersInfoW, WA_INACTIVE, WDA_EXCLUDEFROMCAPTURE,
-        WDA_NONE, WM_ACTIVATE, WM_CLOSE, WM_DPICHANGED, WM_SIZE, WNDCLASSW, WS_CAPTION,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetWindowLongPtrW, HWND_TOPMOST, LoadIconW,
+        RegisterClassW, SPI_GETHIGHCONTRAST, SW_HIDE, SW_SHOWNORMAL, SWP_NOACTIVATE, SetForegroundWindow,
+        SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, WA_INACTIVE,
+        WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_ACTIVATE, WM_CLOSE, WM_DPICHANGED, WM_SIZE, WNDCLASSW, WS_CAPTION,
         WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
     };
     use windows::core::PCWSTR;
@@ -98,10 +97,7 @@ mod imp {
             let hinst = unsafe { GetModuleHandleW(None) }.unwrap_or_default();
             let (style, ex_style) = match kind {
                 ChromeKind::Popover => (WS_POPUP, WS_EX_TOOLWINDOW | WS_EX_TOPMOST),
-                _ => (
-                    WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-                    Default::default(),
-                ),
+                _ => (WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, Default::default()),
             };
             let (w_dip, h_dip) = kind.dip_size();
             let title_w = wide_z(kind.title());
@@ -147,7 +143,9 @@ mod imp {
                     0,
                     pw,
                     ph,
-                    SWP_NOACTIVATE | windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE | windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER,
+                    SWP_NOACTIVATE
+                        | windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE
+                        | windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER,
                 );
             }
 
@@ -226,9 +224,7 @@ mod imp {
         fn webview_ref(&self) -> Option<&WebViewHost> {
             unsafe {
                 let ptr = GetWindowLongPtrW(self.hwnd, GWLP_USERDATA) as *mut WindowUserData;
-                (!ptr.is_null())
-                    .then(|| (*ptr).webview.as_ref())
-                    .flatten()
+                (!ptr.is_null()).then(|| (*ptr).webview.as_ref()).flatten()
             }
         }
     }
@@ -322,10 +318,8 @@ mod imp {
         let name = wide_z("OrbitChromeWindow");
         ONCE.call_once(|| {
             let hinst = unsafe { GetModuleHandleW(None) }.unwrap_or_default();
-            let hicon = unsafe {
-                LoadIconW(Some(hinst.into()), PCWSTR(std::ptr::without_provenance::<u16>(1)))
-            }
-            .unwrap_or_default();
+            let hicon = unsafe { LoadIconW(Some(hinst.into()), PCWSTR(std::ptr::without_provenance::<u16>(1))) }
+                .unwrap_or_default();
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(chrome_wndproc),
                 hInstance: hinst.into(),
@@ -340,12 +334,7 @@ mod imp {
         name
     }
 
-    unsafe extern "system" fn chrome_wndproc(
-        hwnd: HWND,
-        msg: u32,
-        wparam: WPARAM,
-        lparam: LPARAM,
-    ) -> LRESULT {
+    unsafe extern "system" fn chrome_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         unsafe {
             match msg {
                 windows::Win32::UI::WindowsAndMessaging::WM_NCCREATE => {
@@ -377,9 +366,7 @@ mod imp {
                 }
                 WM_ACTIVATE => {
                     let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut WindowUserData;
-                    if !ptr.is_null()
-                        && (*ptr).kind == ChromeKind::Popover
-                        && (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE
+                    if !ptr.is_null() && (*ptr).kind == ChromeKind::Popover && (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE
                     {
                         let main = (*ptr).main_hwnd;
                         let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(

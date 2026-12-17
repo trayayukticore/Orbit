@@ -1,89 +1,85 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <title>Orbit</title>
   <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="app.css">
-  <style>
-    html, body { width: 360px; overflow-x: hidden; }
-    .pop-shell { display: flex; flex-direction: column; border-radius: var(--radius-popover); background: var(--material-tint); }
-    body.solid .pop-shell { background: var(--surface); }
-    .sec { padding: 10px 14px; }
-    .ask-wrap { display: flex; align-items: center; gap: 8px; padding: 4px 8px 4px 6px; border-radius: var(--radius-field); background: var(--surface-sunken); border: 1px solid var(--hairline); }
-    .ask-wrap:focus-within { border-color: var(--canopy); }
-    .ask-wrap input { flex: 1; border: none; background: transparent; outline: none; padding: 6px 2px; }
-    .mic-btn { width: 28px; height: 28px; border-radius: 999px; border: 1.5px solid var(--canopy); background: transparent; color: var(--canopy); display: flex; align-items: center; justify-content: center; cursor: pointer; font-weight: 700; }
-    .mic-btn.active { background: var(--canopy); color: #FFF; }
-    .step-row { display: flex; align-items: center; gap: 8px; height: 24px; }
-    .task-row { display: flex; align-items: center; gap: 8px; height: 26px; }
-    .trunc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .header-btn { width: 26px; height: 26px; border-radius: 6px; border: 1px solid transparent; background: transparent; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; color: var(--ink-2); }
-    .header-btn:hover { background: var(--surface-sunken); }
-  </style>
 </head>
-<body>
+<body class="page-popover">
   <main class="pop-shell" aria-label="Orbit Popover">
-    <header class="sec row" style="padding-top:12px;">
+    <header class="sec sec-top row">
       <img class="mark-logo" src="orbit-logo.png" alt="" aria-hidden="true">
-      <h1 class="headline">Orbit</h1>
-      <span class="spacer"></span>
-      <span class="row" style="gap:5px;" role="status" aria-live="polite">
+      <div class="stack flex-1">
+        <div class="row">
+          <h1 class="headline">Orbit</h1>
+          <span id="provider-pill" class="provider-pill">Demo</span>
+        </div>
+      </div>
+      <span class="row gap-5" role="status" aria-live="polite">
         <span id="status-dot" class="dot"></span>
         <span id="status-text" class="caption">Not connected</span>
       </span>
       <button id="btn-settings-top" class="header-btn" type="button" aria-label="Settings" title="Settings">&#9881;</button>
     </header>
 
-    <section id="brain-problem" class="sec card hidden" style="margin:0 14px 8px;" role="alert">
-      <div class="row" style="align-items:flex-start;">
-        <span class="dot" style="background:var(--cutaway);margin-top:5px;"></span>
-        <span id="brain-note" class="muted selectable" style="flex:1;font-size:12px;"></span>
+    <section id="splash-banner" class="splash-banner hidden" aria-label="Starting Orbit">
+      <span class="orbit-spinner" aria-hidden="true"></span>
+      <div class="flex-1">
+        <div class="headline">Initializing Orbit</div>
+        <div class="caption">Powered by Traya Yukti Core</div>
+      </div>
+    </section>
+
+    <section id="brain-problem" class="sec card card-danger sec-card-margin hidden" role="alert">
+      <div class="row align-start">
+        <span class="dot dot-error dot-top-offset"></span>
+        <span id="brain-note" class="muted selectable flex-1 small-text"></span>
         <button id="btn-retry" class="btn-link" type="button">Retry</button>
       </div>
     </section>
 
-    <section id="sending-row" class="sec row hidden" style="padding-top:0;padding-bottom:8px;">
-      <span class="dot" style="background:var(--canopy);"></span>
-      <span id="sending-text" class="muted" style="font-size:12px;"></span>
+    <section id="sending-row" class="sec row sec-tight hidden">
+      <span class="dot dot-active"></span>
+      <span id="sending-text" class="muted small-text"></span>
     </section>
 
-    <section id="model-offer" class="sec card card-warn hidden" style="margin:0 14px 8px;">
-      <div id="offer-note" style="font-size:12px;margin-bottom:8px;"></div>
+    <section id="model-offer" class="sec card card-warn sec-card-margin hidden">
+      <div id="offer-note" class="small-text mb-8"></div>
       <div class="row">
         <button id="btn-accept-offer" class="btn btn-primary" type="button"></button>
         <button id="btn-other-models" class="btn-link" type="button">Other models</button>
       </div>
     </section>
 
-    <section class="sec" style="padding-top:0;padding-bottom:6px;">
+    <section class="sec sec-tight">
       <form id="ask-form" class="ask-wrap">
-        <button id="btn-talk" class="mic-btn" type="button" aria-label="Talk">&#9679;</button>
+        <button id="btn-talk" class="mic-btn" type="button" aria-label="Hold to talk" title="Hold to talk">&#9679;</button>
         <input id="ask-input" type="text" placeholder="Ask Orbit to do something" aria-label="Ask Orbit to do something" autocomplete="off">
       </form>
-      <div class="row" style="margin-top:6px;">
+      <div class="row mt-6">
         <span class="caption">Hold</span>
         <span id="talk-keycap" class="keycap">Ctrl+Space</span>
-        <span class="caption">to talk</span>
+        <span class="caption">or mic to talk</span>
         <span class="spacer"></span>
-        <span class="caption">Instant: &#x201C;scroll down&#x201D;</span>
+        <span id="api-badge" class="badge">Ready</span>
       </div>
-      <div id="shortcut-notice" class="row hidden" style="margin-top:6px;">
-        <span id="shortcut-note" class="caption" style="color:var(--hold);flex:1;"></span>
+      <div id="shortcut-notice" class="row mt-6 hidden">
+        <span id="shortcut-note" class="caption txt-hold flex-1"></span>
         <button id="btn-shortcut-action" class="btn-link" type="button">Change</button>
       </div>
-      <div id="update-notice" class="row hidden" style="margin-top:6px;">
-        <span id="update-note" class="caption" style="color:var(--sky);flex:1;"></span>
+      <div id="update-notice" class="row mt-6 hidden">
+        <span id="update-note" class="caption txt-sky flex-1"></span>
         <button id="btn-update-download" class="btn-link" type="button">Download…</button>
         <button id="btn-update-later" class="btn-link" type="button">Later</button>
       </div>
     </section>
 
-    <section class="sec" style="padding-top:6px;padding-bottom:10px;">
-      <div class="row" style="margin-bottom:8px;">
-        <span id="live-dot" class="dot" style="background:var(--ink-3);"></span>
-        <div style="flex:1;min-width:0;">
-          <div style="font-size:12px;font-weight:600;">Live <span class="caption">(Preview)</span></div>
+    <section class="sec">
+      <div class="row mb-8">
+        <span id="live-dot" class="dot"></span>
+        <div class="flex-1">
+          <div class="headline small-text">Live <span class="caption">(Preview)</span></div>
           <div id="live-detail" class="caption trunc">Talk while it watches and acts</div>
         </div>
         <input id="chk-live" type="checkbox" aria-label="Live mode">
@@ -95,16 +91,16 @@
         <button type="button" role="radio" data-mode="drive" aria-checked="false" class="hidden">Drive</button>
         <button type="button" role="radio" data-mode="guide" aria-checked="false">Guide</button>
       </div>
-      <div id="mode-note" class="muted" style="font-size:12px;margin-top:6px;"></div>
+      <div id="mode-note" class="muted small-text mt-6"></div>
     </section>
 
-    <section id="confirm-section" class="sec card card-warn hidden" style="margin:0 14px 10px;" role="alertdialog" aria-label="Confirmation required">
-      <div class="row" style="margin-bottom:6px;">
-        <span class="caption" style="text-transform:uppercase;letter-spacing:.04em;color:var(--hold);">Confirm action</span>
+    <section id="confirm-section" class="sec card card-warn sec-confirm-margin hidden" role="alertdialog" aria-label="Confirmation required">
+      <div class="row mb-6">
+        <span class="upper-label txt-hold">Confirm action</span>
         <span class="spacer"></span>
         <span id="confirm-countdown" class="mono"></span>
       </div>
-      <div id="confirm-summary" class="headline" style="margin-bottom:8px;"></div>
+      <div id="confirm-summary" class="headline mb-8"></div>
       <div class="row">
         <button id="btn-confirm-cancel" class="btn" type="button">Cancel</button>
         <button id="btn-confirm-now" class="btn btn-primary" type="button">Now</button>
@@ -115,12 +111,12 @@
       <div class="divider"></div>
       <div class="sec">
         <div class="card">
-          <div class="row" style="margin-bottom:6px;">
-            <span class="caption" style="text-transform:uppercase;letter-spacing:.04em;">Answer</span>
+          <div class="row mb-6">
+            <span class="upper-label">Answer</span>
             <span class="spacer"></span>
             <button id="btn-answer-dismiss" class="btn-link" type="button">Dismiss</button>
           </div>
-          <div id="answer-text" class="selectable" style="max-height:110px;overflow:auto;margin-bottom:8px;white-space:pre-wrap;"></div>
+          <div id="answer-text" class="selectable answer-box"></div>
           <div class="row">
             <button id="btn-answer-copy" class="btn" type="button">Copy</button>
             <button id="btn-answer-insert" class="btn" type="button" title="Types the answer into the field you were in">Insert</button>
@@ -134,12 +130,12 @@
     <section id="now-section" class="hidden">
       <div class="divider"></div>
       <div class="sec">
-        <div class="caption" style="text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px;">Now</div>
+        <div class="upper-label mb-6">Now</div>
         <div class="card">
-          <div class="row" style="margin-bottom:6px;">
-            <span id="now-title" class="headline trunc" style="flex:1;"></span>
+          <div class="row mb-6">
+            <span id="now-title" class="headline trunc flex-1"></span>
             <span id="now-elapsed" class="mono muted">0:00</span>
-            <button id="btn-stop" class="btn" type="button" style="padding:3px 8px;" aria-label="Stop task">&#9632; Stop</button>
+            <button id="btn-stop" class="btn btn-compact" type="button" aria-label="Stop task">&#9632; Stop</button>
           </div>
           <div id="now-steps"></div>
         </div>
@@ -148,8 +144,8 @@
 
     <div class="divider"></div>
     <section class="sec">
-      <div class="row" style="margin-bottom:6px;">
-        <span class="caption" style="text-transform:uppercase;letter-spacing:.04em;">Recent</span>
+      <div class="row mb-6">
+        <span class="upper-label">Recent</span>
         <span class="spacer"></span>
         <button id="btn-see-all" class="btn-link" type="button">See all</button>
       </div>
@@ -157,10 +153,11 @@
     </section>
 
     <div class="divider"></div>
-    <footer class="sec row" style="padding-top:9px;padding-bottom:9px;">
+    <footer class="sec row sec-footer">
       <button id="btn-history" class="btn-link" type="button">History</button>
       <button id="btn-settings" class="btn-link" type="button">Settings</button>
       <span class="spacer"></span>
+      <span class="caption">Traya Yukti Core</span>
       <button id="btn-quit" class="btn-link" type="button">Quit</button>
     </footer>
   </main>

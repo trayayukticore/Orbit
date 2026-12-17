@@ -10,23 +10,22 @@ mod imp {
     use std::ffi::c_void;
     use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
     use windows::Win32::Graphics::Gdi::{
-        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection,
-        DIB_RGB_COLORS, DeleteDC, DeleteObject, GetMonitorInfoW, HBITMAP, HDC,
-        MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromRect, SelectObject,
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC,
+        DeleteObject, GetMonitorInfoW, HBITMAP, HDC, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+        MonitorFromRect, SelectObject,
     };
     use windows::Win32::System::Registry::{
         HKEY, HKEY_CURRENT_USER, KEY_READ, RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
     };
     use windows::Win32::UI::Shell::{
-        ABM_GETTASKBARPOS, ABE_LEFT, ABE_RIGHT, ABE_TOP, APPBARDATA, NIF_ICON, NIF_MESSAGE,
-        NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
-        NOTIFYICON_VERSION_4, NOTIFYICONDATAW, NOTIFYICONIDENTIFIER, SHAppBarMessage,
-        Shell_NotifyIconGetRect, Shell_NotifyIconW,
+        ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETTASKBARPOS, APPBARDATA, NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP,
+        NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, NOTIFYICONIDENTIFIER,
+        SHAppBarMessage, Shell_NotifyIconGetRect, Shell_NotifyIconW,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, CreateIconIndirect, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos,
-        HICON, ICONINFO, MF_SEPARATOR, MF_STRING, RegisterWindowMessageW, SetForegroundWindow,
-        TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, TrackPopupMenu,
+        AppendMenuW, CreateIconIndirect, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos, HICON, ICONINFO,
+        MF_SEPARATOR, MF_STRING, RegisterWindowMessageW, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
+        TPM_RETURNCMD, TrackPopupMenu,
     };
     use windows::core::PCWSTR;
 
@@ -118,29 +117,11 @@ mod imp {
         // SAFETY: creates two top-down 32x32 DIBs, renders Orbit logo + optional state dot, builds HICON, cleans up DIBs.
         unsafe {
             let hdc: HDC = CreateCompatibleDC(None);
-            let hbm_color: HBITMAP = CreateDIBSection(
-                Some(hdc),
-                &bmi,
-                DIB_RGB_COLORS,
-                &mut color_bits,
-                None,
-                0,
-            )
-            .ok()?;
-            let hbm_mask: HBITMAP = CreateDIBSection(
-                Some(hdc),
-                &bmi,
-                DIB_RGB_COLORS,
-                &mut mask_bits,
-                None,
-                0,
-            )
-            .ok()?;
+            let hbm_color: HBITMAP =
+                CreateDIBSection(Some(hdc), &bmi, DIB_RGB_COLORS, &mut color_bits, None, 0).ok()?;
+            let hbm_mask: HBITMAP = CreateDIBSection(Some(hdc), &bmi, DIB_RGB_COLORS, &mut mask_bits, None, 0).ok()?;
             let prev = SelectObject(hdc, hbm_color.into());
-            let pixels = std::slice::from_raw_parts_mut(
-                color_bits as *mut u8,
-                (size * size * 4) as usize,
-            );
+            let pixels = std::slice::from_raw_parts_mut(color_bits as *mut u8, (size * size * 4) as usize);
             for y in 0..size {
                 for x in 0..size {
                     let idx = ((y * size + x) * 4) as usize;
@@ -298,12 +279,7 @@ mod imp {
                     ..Default::default()
                 };
                 let work = if GetMonitorInfoW(hmon, &mut mi).as_bool() {
-                    PixelRect::new(
-                        mi.rcWork.left,
-                        mi.rcWork.top,
-                        mi.rcWork.right,
-                        mi.rcWork.bottom,
-                    )
+                    PixelRect::new(mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom)
                 } else {
                     PixelRect::new(0, 0, 1920, 1032)
                 };
@@ -323,12 +299,7 @@ mod imp {
                     TaskbarEdge::Bottom
                 };
                 (
-                    PixelRect::new(
-                        icon_rect.left,
-                        icon_rect.top,
-                        icon_rect.right,
-                        icon_rect.bottom,
-                    ),
+                    PixelRect::new(icon_rect.left, icon_rect.top, icon_rect.right, icon_rect.bottom),
                     work,
                     edge,
                 )
@@ -370,11 +341,7 @@ mod imp {
                     LPARAM(0),
                 );
                 let _ = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
-                if chosen.0 > 0 {
-                    Some(chosen.0 as u32)
-                } else {
-                    None
-                }
+                if chosen.0 > 0 { Some(chosen.0 as u32) } else { None }
             }
         }
     }

@@ -12,21 +12,19 @@ use freefall_ui_core::flight::Point;
 use freefall_ui_core::theme::{DynamicColor, Rgba, palette};
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BEZIER_SEGMENT,
-    D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED,
-    D2D1_FIGURE_END_OPEN, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
+    D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F,
+    D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN,
+    D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL, D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
     D2D1_BITMAP_OPTIONS_CPU_READ, D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1,
     D2D1_BUFFER_PRECISION_8BPC_UNORM, D2D1_CAP_STYLE_ROUND, D2D1_COLOR_INTERPOLATION_MODE_STRAIGHT,
-    D2D1_COLOR_SPACE_SRGB, D2D1_DASH_STYLE_CUSTOM, D2D1_DASH_STYLE_SOLID,
-    D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE,
-    D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_TYPE_SINGLE_THREADED,
-    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_MAP_OPTIONS_READ,
-    D2D1_QUADRATIC_BEZIER_SEGMENT, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES1,
-    D2D1_STROKE_TRANSFORM_TYPE_NORMAL, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1CreateFactory,
-    ID2D1Device, ID2D1DeviceContext, ID2D1Factory1, ID2D1SolidColorBrush, ID2D1StrokeStyle,
+    D2D1_COLOR_SPACE_SRGB, D2D1_DASH_STYLE_CUSTOM, D2D1_DASH_STYLE_SOLID, D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_MAP_OPTIONS_READ, D2D1_QUADRATIC_BEZIER_SEGMENT, D2D1_ROUNDED_RECT,
+    D2D1_STROKE_STYLE_PROPERTIES1, D2D1_STROKE_TRANSFORM_TYPE_NORMAL, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+    D2D1CreateFactory, ID2D1Device, ID2D1DeviceContext, ID2D1Factory1, ID2D1SolidColorBrush, ID2D1StrokeStyle,
 };
 use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_11_0,
@@ -35,10 +33,10 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-    DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
-    DWRITE_TEXT_ALIGNMENT_LEADING, DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat,
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_BOLD,
+    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_MEASURING_MODE_NATURAL,
+    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
+    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGISurface};
@@ -97,13 +95,10 @@ impl D2dRenderer {
             .map_err(|e| format!("D3D11CreateDevice WARP: {e}"))?;
         }
         let d3d_device = d3d_device.ok_or_else(|| "missing ID3D11Device".to_string())?;
-        let dxgi_device: IDXGIDevice = d3d_device
-            .cast()
-            .map_err(|e| format!("IDXGIDevice cast: {e}"))?;
+        let dxgi_device: IDXGIDevice = d3d_device.cast().map_err(|e| format!("IDXGIDevice cast: {e}"))?;
 
-        let d2d_factory: ID2D1Factory1 =
-            unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None) }
-                .map_err(|e| format!("D2D1CreateFactory: {e}"))?;
+        let d2d_factory: ID2D1Factory1 = unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None) }
+            .map_err(|e| format!("D2D1CreateFactory: {e}"))?;
         let d2d_device = unsafe { d2d_factory.CreateDevice(&dxgi_device) }
             .map_err(|e| format!("D2D1Factory1::CreateDevice: {e}"))?;
         let dc = unsafe { d2d_device.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE) }
@@ -161,9 +156,8 @@ impl D2dRenderer {
             transformType: D2D1_STROKE_TRANSFORM_TYPE_NORMAL,
             ..Default::default()
         };
-        let stroke_dashed =
-            unsafe { d2d_factory.CreateStrokeStyle(&dash_props, Some(&[6.0, 4.0])) }
-                .map_err(|e| format!("CreateStrokeStyle dashed: {e}"))?;
+        let stroke_dashed = unsafe { d2d_factory.CreateStrokeStyle(&dash_props, Some(&[6.0, 4.0])) }
+            .map_err(|e| format!("CreateStrokeStyle dashed: {e}"))?;
 
         Ok(Self {
             d3d_device,
@@ -276,14 +270,7 @@ impl D2dRenderer {
         }
 
         if layout.buddy_on_screen {
-            self.draw_buddy(
-                model,
-                layout.buddy_box,
-                s,
-                dark_mode,
-                reduce_motion,
-                high_contrast,
-            );
+            self.draw_buddy(model, layout.buddy_box, s, dark_mode, reduce_motion, high_contrast);
             if let Some(bubble) = &layout.bubble {
                 self.draw_bubble(bubble, s, dark_mode, high_contrast);
             }
@@ -316,16 +303,7 @@ impl D2dRenderer {
                     state,
                     text,
                 } => {
-                    self.draw_label_pill(
-                        *rect,
-                        *stop_rect,
-                        *state,
-                        text,
-                        time,
-                        s,
-                        dark_mode,
-                        high_contrast,
-                    );
+                    self.draw_label_pill(*rect, *stop_rect, *state, text, time, s, dark_mode, high_contrast);
                 }
                 PillLayout::None => {}
             }
@@ -343,14 +321,7 @@ impl D2dRenderer {
         unsafe { self.dc.CreateSolidColorBrush(&c, None) }.map_err(|_| ())
     }
 
-    fn draw_legacy_inks(
-        &self,
-        model: &BuddyModel,
-        monitor: MonitorRect,
-        s: f32,
-        time_s: f64,
-        dark_mode: bool,
-    ) {
+    fn draw_legacy_inks(&self, model: &BuddyModel, monitor: MonitorRect, s: f32, time_s: f64, dark_mode: bool) {
         for ink in &model.ink {
             let op = ink.opacity(time_s) as f32;
             if op <= 0.01 {
@@ -572,10 +543,7 @@ impl D2dRenderer {
                             stroke_c.a *= 0.45;
                         }
                         if let Ok(sb) = self.brush(stroke_c) {
-                            unsafe {
-                                self.dc
-                                    .DrawGeometry(&path, &sb, w, Some(&self.stroke_round))
-                            };
+                            unsafe { self.dc.DrawGeometry(&path, &sb, w, Some(&self.stroke_round)) };
                         }
                     }
                 }
@@ -637,13 +605,7 @@ impl D2dRenderer {
                         b: 1.0,
                         a: op,
                     }) {
-                        self.draw_text(
-                            text,
-                            &self.fmt_label,
-                            box_r.inset(8.0 * s, 4.0 * s),
-                            &tb,
-                            s,
-                        );
+                        self.draw_text(text, &self.fmt_label, box_r.inset(8.0 * s, 4.0 * s), &tb, s);
                     }
                 }
                 DrawShape::Answer => {
@@ -666,13 +628,7 @@ impl D2dRenderer {
                         unsafe { self.dc.DrawRoundedRectangle(&rr, &sb, 1.0 * s, None) };
                     }
                     if let Ok(tb) = self.brush(rgba_to_d2d(palette::INK.light, op)) {
-                        self.draw_text(
-                            text,
-                            &self.fmt_bubble,
-                            box_r.inset(14.0 * s, 12.0 * s),
-                            &tb,
-                            s,
-                        );
+                        self.draw_text(text, &self.fmt_bubble, box_r.inset(14.0 * s, 12.0 * s), &tb, s);
                     }
                 }
                 DrawShape::Erase => {}
@@ -719,8 +675,7 @@ impl D2dRenderer {
                         });
                         sink.EndFigure(D2D1_FIGURE_END_OPEN);
                         let _ = sink.Close();
-                        self.dc
-                            .DrawGeometry(&path, &sb, stroke_w, Some(&self.stroke_round));
+                        self.dc.DrawGeometry(&path, &sb, stroke_w, Some(&self.stroke_round));
                     }
                 }
             } else {
@@ -768,13 +723,8 @@ impl D2dRenderer {
         let pose = &model.pose;
         let cx = box_r.x + (16.0 / 28.0) * box_r.w;
         let cy = box_r.y + (16.0 / 28.0) * box_r.h;
-        let total_scale = (pose.scale as f32)
-            * (1.0 + if reduce_motion { 0.0 } else { 0.035 * pose.breath as f32 });
-        let tilt = if reduce_motion {
-            0.0
-        } else {
-            pose.tilt_deg as f32
-        };
+        let total_scale = (pose.scale as f32) * (1.0 + if reduce_motion { 0.0 } else { 0.035 * pose.breath as f32 });
+        let tilt = if reduce_motion { 0.0 } else { pose.tilt_deg as f32 };
 
         let xform = rotation_around(tilt, cx, cy) * scale_around(total_scale, total_scale, cx, cy);
         unsafe { self.dc.SetTransform(&xform) };
@@ -839,6 +789,12 @@ impl D2dRenderer {
             }
         }
 
+        if model.robot_mode {
+            self.draw_robot_companion(cx, cy, box_r, s, state, &xform, reduce_motion, high_contrast);
+            unsafe { self.dc.SetTransform(&Matrix3x2::identity()) };
+            return;
+        }
+
         if let Ok(drop_geo) = self.drop_geometry(box_r) {
             let glow_c = match state {
                 BuddyState::Waiting | BuddyState::Paused => dyn_color(palette::HOLD, dark_mode, 0.28),
@@ -850,10 +806,7 @@ impl D2dRenderer {
                 unsafe {
                     self.dc.FillEllipse(
                         &D2D1_ELLIPSE {
-                            point: Vector2 {
-                                X: cx,
-                                Y: cy + 3.0 * s,
-                            },
+                            point: Vector2 { X: cx, Y: cy + 3.0 * s },
                             radiusX: 11.5 * s,
                             radiusY: 11.5 * s,
                         },
@@ -877,10 +830,7 @@ impl D2dRenderer {
                 ),
             };
             if let Ok(grad) = self.linear_gradient(
-                Vector2 {
-                    X: box_r.x,
-                    Y: box_r.y,
-                },
+                Vector2 { X: box_r.x, Y: box_r.y },
                 Vector2 {
                     X: box_r.x + box_r.w,
                     Y: box_r.y + box_r.h,
@@ -923,12 +873,7 @@ impl D2dRenderer {
                     unsafe {
                         self.dc.FillRoundedRectangle(
                             &D2D1_ROUNDED_RECT {
-                                rect: d2d_rect(
-                                    band_x,
-                                    box_r.y + 4.0 * s,
-                                    6.0 * s,
-                                    box_r.h - 8.0 * s,
-                                ),
+                                rect: d2d_rect(band_x, box_r.y + 4.0 * s, 6.0 * s, box_r.h - 8.0 * s),
                                 radiusX: 3.0 * s,
                                 radiusY: 3.0 * s,
                             },
@@ -938,9 +883,7 @@ impl D2dRenderer {
                 }
             }
 
-            if high_contrast
-                && let Ok(ib) = self.brush(dyn_color(palette::INK, dark_mode, 0.60))
-            {
+            if high_contrast && let Ok(ib) = self.brush(dyn_color(palette::INK, dark_mode, 0.60)) {
                 unsafe { self.dc.DrawGeometry(&drop_geo, &ib, 2.6 * s, None) };
             }
             if let Ok(wb) = self.brush(D2D1_COLOR_F {
@@ -1023,10 +966,170 @@ impl D2dRenderer {
         unsafe { self.dc.SetTransform(&Matrix3x2::identity()) };
     }
 
-    fn drop_geometry(
+    #[allow(clippy::too_many_arguments)]
+    fn draw_robot_companion(
         &self,
+        cx: f32,
+        cy: f32,
         box_r: RectF,
-    ) -> Result<windows::Win32::Graphics::Direct2D::ID2D1PathGeometry, ()> {
+        s: f32,
+        state: BuddyState,
+        xform: &Matrix3x2,
+        _reduce_motion: bool,
+        high_contrast: bool,
+    ) {
+        let _ = box_r;
+        // 1. Thin tilted orbital ring (emerald #00E676 -> orange #FF6500)
+        let ring_xf = rotation_around(-22.0, cx, cy) * *xform;
+        let ring_c0 = rgba_to_d2d(Rgba::hex(0x00E676), 0.92);
+        let ring_c1 = rgba_to_d2d(Rgba::hex(0xFF6500), 0.92);
+        unsafe { self.dc.SetTransform(&ring_xf) };
+        if let Ok(ring_grad) = self.linear_gradient(
+            Vector2 {
+                X: cx - 15.0 * s,
+                Y: cy + 7.0 * s,
+            },
+            Vector2 {
+                X: cx + 15.0 * s,
+                Y: cy - 7.0 * s,
+            },
+            ring_c0,
+            ring_c1,
+        ) {
+            unsafe {
+                self.dc.DrawEllipse(
+                    &D2D1_ELLIPSE {
+                        point: Vector2 { X: cx, Y: cy + 1.0 * s },
+                        radiusX: 15.5 * s,
+                        radiusY: 6.4 * s,
+                    },
+                    &ring_grad,
+                    1.8 * s,
+                    None,
+                );
+            }
+        }
+        unsafe { self.dc.SetTransform(xform) };
+
+        // 2. Small golden 4-point star (#FFD600) top-right
+        let sx = cx + 11.8 * s;
+        let sy = cy - 9.8 * s;
+        let sr = 2.8 * s;
+        if let Ok(star_geo) = unsafe { self.d2d_factory.CreatePathGeometry() }
+            && let Ok(sink) = unsafe { star_geo.Open() }
+            && let Ok(star_b) = self.brush(rgba_to_d2d(Rgba::hex(0xFFD600), 1.0))
+        {
+            let ir = sr * 0.30;
+            unsafe {
+                sink.BeginFigure(Vector2 { X: sx, Y: sy - sr }, D2D1_FIGURE_BEGIN_FILLED);
+                sink.AddLine(Vector2 { X: sx + ir, Y: sy - ir });
+                sink.AddLine(Vector2 { X: sx + sr, Y: sy });
+                sink.AddLine(Vector2 { X: sx + ir, Y: sy + ir });
+                sink.AddLine(Vector2 { X: sx, Y: sy + sr });
+                sink.AddLine(Vector2 { X: sx - ir, Y: sy + ir });
+                sink.AddLine(Vector2 { X: sx - sr, Y: sy });
+                sink.AddLine(Vector2 { X: sx - ir, Y: sy - ir });
+                sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                let _ = sink.Close();
+                self.dc.FillGeometry(&star_geo, &star_b, None);
+            }
+        }
+
+        // 3. Rounded white chassis body (#F4F6FA) + subtle dark outline
+        let body_rr = D2D1_ROUNDED_RECT {
+            rect: d2d_rect(cx - 10.5 * s, cy - 8.5 * s, 21.0 * s, 17.5 * s),
+            radiusX: 7.5 * s,
+            radiusY: 7.5 * s,
+        };
+        if let Ok(chassis_b) = self.brush(rgba_to_d2d(Rgba::hex(0xF4F6FA), 1.0)) {
+            unsafe { self.dc.FillRoundedRectangle(&body_rr, &chassis_b) };
+        }
+        if let Ok(outline_b) = self.brush(rgba_to_d2d(
+            Rgba::hex(0x0E1222),
+            if high_contrast { 0.95 } else { 0.28 },
+        )) {
+            unsafe {
+                self.dc
+                    .DrawRoundedRectangle(&body_rr, &outline_b, (if high_contrast { 2.0 } else { 1.1 }) * s, None);
+            }
+        }
+
+        // 4. Black glass face visor (#08090B)
+        let visor_rr = D2D1_ROUNDED_RECT {
+            rect: d2d_rect(cx - 8.0 * s, cy - 5.2 * s, 16.0 * s, 10.4 * s),
+            radiusX: 4.8 * s,
+            radiusY: 4.8 * s,
+        };
+        if let Ok(visor_b) = self.brush(rgba_to_d2d(Rgba::hex(0x08090B), 1.0)) {
+            unsafe { self.dc.FillRoundedRectangle(&visor_rr, &visor_b) };
+        }
+
+        // 5. State-expressive LED eyes
+        let eye_col = match state {
+            BuddyState::Waiting | BuddyState::Paused => rgba_to_d2d(Rgba::hex(0xFFD600), 1.0),
+            BuddyState::Error => rgba_to_d2d(Rgba::hex(0xFF1744), 1.0),
+            BuddyState::Working | BuddyState::Thinking => rgba_to_d2d(Rgba::hex(0x00E676), 1.0),
+            BuddyState::Listening => rgba_to_d2d(Rgba::hex(0x00E676), 1.0),
+            BuddyState::Done => rgba_to_d2d(Rgba::hex(0x00E676), 1.0),
+            BuddyState::Idle => rgba_to_d2d(Rgba::hex(0x00E676), 0.95),
+        };
+        if let Ok(eye_b) = self.brush(eye_col) {
+            match state {
+                BuddyState::Paused | BuddyState::Waiting => {
+                    let b1 = D2D1_ROUNDED_RECT {
+                        rect: d2d_rect(cx - 3.6 * s, cy - 2.6 * s, 2.0 * s, 5.2 * s),
+                        radiusX: 0.8 * s,
+                        radiusY: 0.8 * s,
+                    };
+                    let b2 = D2D1_ROUNDED_RECT {
+                        rect: d2d_rect(cx + 1.6 * s, cy - 2.6 * s, 2.0 * s, 5.2 * s),
+                        radiusX: 0.8 * s,
+                        radiusY: 0.8 * s,
+                    };
+                    unsafe {
+                        self.dc.FillRoundedRectangle(&b1, &eye_b);
+                        self.dc.FillRoundedRectangle(&b2, &eye_b);
+                    }
+                }
+                BuddyState::Error => {
+                    self.draw_text(
+                        "!",
+                        &self.fmt_glyph,
+                        RectF::new(cx - 5.0 * s, cy - 5.8 * s, 10.0 * s, 11.6 * s),
+                        &eye_b,
+                        s,
+                    );
+                }
+                _ => {
+                    let eh = if state == BuddyState::Listening {
+                        2.5 * s
+                    } else {
+                        2.1 * s
+                    };
+                    unsafe {
+                        self.dc.FillEllipse(
+                            &D2D1_ELLIPSE {
+                                point: Vector2 { X: cx - 3.2 * s, Y: cy },
+                                radiusX: 1.6 * s,
+                                radiusY: eh,
+                            },
+                            &eye_b,
+                        );
+                        self.dc.FillEllipse(
+                            &D2D1_ELLIPSE {
+                                point: Vector2 { X: cx + 3.2 * s, Y: cy },
+                                radiusX: 1.6 * s,
+                                radiusY: eh,
+                            },
+                            &eye_b,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    fn drop_geometry(&self, box_r: RectF) -> Result<windows::Win32::Graphics::Direct2D::ID2D1PathGeometry, ()> {
         let k = box_r.w / 28.0;
         let pt = |x: f32, y: f32| Vector2 {
             X: box_r.x + x * k,
@@ -1088,13 +1191,7 @@ impl D2dRenderer {
         unsafe { self.dc.CreateLinearGradientBrush(&props, None, &coll) }.map_err(|_| ())
     }
 
-    fn draw_bubble(
-        &self,
-        bubble: &super::hit::BubbleLayout,
-        s: f32,
-        dark_mode: bool,
-        high_contrast: bool,
-    ) {
+    fn draw_bubble(&self, bubble: &super::hit::BubbleLayout, s: f32, dark_mode: bool, high_contrast: bool) {
         let op = bubble.opacity;
         let bg = surface_color(dark_mode, high_contrast, op);
         let stroke = hairline_color(dark_mode, high_contrast, op);
@@ -1254,10 +1351,7 @@ impl D2dRenderer {
             unsafe {
                 self.dc.DrawEllipse(
                     &D2D1_ELLIPSE {
-                        point: Vector2 {
-                            X: ring_cx,
-                            Y: ring_cy,
-                        },
+                        point: Vector2 { X: ring_cx, Y: ring_cy },
                         radiusX: ring_r,
                         radiusY: ring_r,
                     },
@@ -1280,10 +1374,7 @@ impl D2dRenderer {
                 unsafe {
                     self.dc.DrawEllipse(
                         &D2D1_ELLIPSE {
-                            point: Vector2 {
-                                X: ring_cx,
-                                Y: ring_cy,
-                            },
+                            point: Vector2 { X: ring_cx, Y: ring_cy },
                             radiusX: ring_r,
                             radiusY: ring_r,
                         },
@@ -1323,8 +1414,7 @@ impl D2dRenderer {
                     });
                     sink.EndFigure(D2D1_FIGURE_END_OPEN);
                     let _ = sink.Close();
-                    self.dc
-                        .DrawGeometry(&path, &hb, 2.2 * s, Some(&self.stroke_round));
+                    self.dc.DrawGeometry(&path, &hb, 2.2 * s, Some(&self.stroke_round));
                 }
             }
         }
@@ -1334,12 +1424,7 @@ impl D2dRenderer {
             self.draw_text(
                 &secs.to_string(),
                 &self.fmt_mono_bold,
-                RectF::new(
-                    ring_cx - ring_r,
-                    ring_cy - ring_r,
-                    ring_r * 2.0,
-                    ring_r * 2.0,
-                ),
+                RectF::new(ring_cx - ring_r, ring_cy - ring_r, ring_r * 2.0, ring_r * 2.0),
                 &ib,
                 s,
             );
@@ -1386,14 +1471,7 @@ impl D2dRenderer {
         }
     }
 
-    fn draw_text(
-        &self,
-        text: &str,
-        fmt: &IDWriteTextFormat,
-        rect: RectF,
-        brush: &ID2D1SolidColorBrush,
-        s: f32,
-    ) {
+    fn draw_text(&self, text: &str, fmt: &IDWriteTextFormat, rect: RectF, brush: &ID2D1SolidColorBrush, s: f32) {
         let wide: Vec<u16> = text.encode_utf16().collect();
         let unscaled = d2d_rect(rect.x / s, rect.y / s, rect.w / s, rect.h / s);
         let xf = Matrix3x2 {
@@ -1445,15 +1523,8 @@ impl D2dRenderer {
             ..Default::default()
         };
         let target = unsafe {
-            self.dc.CreateBitmap(
-                D2D_SIZE_U {
-                    width: w,
-                    height: h,
-                },
-                None,
-                0,
-                &gpu_props,
-            )
+            self.dc
+                .CreateBitmap(D2D_SIZE_U { width: w, height: h }, None, 0, &gpu_props)
         }
         .map_err(|e| format!("CreateBitmap target: {e}"))?;
 
@@ -1468,35 +1539,19 @@ impl D2dRenderer {
             ..Default::default()
         };
         let staging = unsafe {
-            self.dc.CreateBitmap(
-                D2D_SIZE_U {
-                    width: w,
-                    height: h,
-                },
-                None,
-                0,
-                &cpu_props,
-            )
+            self.dc
+                .CreateBitmap(D2D_SIZE_U { width: w, height: h }, None, 0, &cpu_props)
         }
         .map_err(|e| format!("CreateBitmap staging: {e}"))?;
 
         unsafe { self.dc.SetTarget(&target) };
-        self.render_monitor(
-            model,
-            draw_board,
-            monitor,
-            &[],
-            dark_mode,
-            reduce_motion,
-            high_contrast,
-        )?;
+        self.render_monitor(model, draw_board, monitor, &[], dark_mode, reduce_motion, high_contrast)?;
         unsafe {
             staging
                 .CopyFromBitmap(None, &target, None)
                 .map_err(|e| format!("CopyFromBitmap: {e}"))?;
         }
-        let mapped = unsafe { staging.Map(D2D1_MAP_OPTIONS_READ) }
-            .map_err(|e| format!("staging Map: {e}"))?;
+        let mapped = unsafe { staging.Map(D2D1_MAP_OPTIONS_READ) }.map_err(|e| format!("staging Map: {e}"))?;
 
         let mut rgba = Vec::with_capacity((w * h * 4) as usize);
         for row in 0..h {

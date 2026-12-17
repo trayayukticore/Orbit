@@ -263,9 +263,9 @@ fn private_background_demo_with_the_real_brain_stays_on_the_target() {
 
 #[test]
 fn ui_sink_and_stream_run_fake_brain_end_to_end() {
-    use std::sync::{Arc, Mutex};
     use freefall_client_core::backend::CaptureStream;
     use freefall_client_core::{UiCommand, UiEvent, UiSink};
+    use std::sync::{Arc, Mutex};
 
     struct Collect(Arc<Mutex<Vec<UiEvent>>>);
     impl UiSink for Collect {
@@ -308,6 +308,14 @@ fn ui_sink_and_stream_run_fake_brain_end_to_end() {
     assert!(h.posted.borrow().is_empty());
     let recorded = sink_events.lock().unwrap();
     assert!(recorded.iter().any(|e| matches!(e, UiEvent::Connected(_))));
-    assert!(recorded.iter().any(|e| matches!(e, UiEvent::Say { text } if text.contains("dry run"))));
-    assert!(recorded.iter().any(|e| matches!(e, UiEvent::TaskUpdated(t) if t.state == "done")));
+    assert!(
+        recorded
+            .iter()
+            .any(|e| matches!(e, UiEvent::Say { text } if text.contains("dry run")))
+    );
+    assert!(
+        recorded
+            .iter()
+            .any(|e| matches!(e, UiEvent::TaskUpdated(t) if t.state == "done"))
+    );
 }

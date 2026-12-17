@@ -45,14 +45,87 @@ pub fn now_epoch_ms() -> u64 {
         .unwrap_or(0)
 }
 
+pub fn resolve_capture_target_gate(
+    mode: freefall_ui_core::disclosure::CaptureMode,
+    private_app: &str,
+) -> Result<Option<&str>, &'static str> {
+    match mode {
+        freefall_ui_core::disclosure::CaptureMode::Screen => Ok(None),
+        freefall_ui_core::disclosure::CaptureMode::App => {
+            let trimmed = private_app.trim();
+            if trimmed.is_empty() {
+                Err("Private mode requires selecting a target application first.")
+            } else {
+                Ok(Some(trimmed))
+            }
+        }
+    }
+}
+
+pub fn should_accept_key_save(state: freefall_ui_core::settings::key_check::ApiState, force: bool) -> bool {
+    use freefall_ui_core::settings::key_check::ApiState;
+    match state {
+        ApiState::Ready | ApiState::ModelAvailable | ApiState::Authenticated => true,
+        ApiState::Offline | ApiState::NetworkError | ApiState::Timeout => force,
+        _ => false,
+    }
+}
+
+pub fn apply_speed_fields(
+    obj: &serde_json::Map<String, serde_json::Value>,
+    settings: &mut Settings,
+) -> Option<freefall_ui_core::theme::buddy::Speed> {
+    use freefall_ui_core::theme::buddy::Speed;
+    let mut updated = None;
+    if let Some(cs) = obj.get("cursor_speed").and_then(serde_json::Value::as_str) {
+        let s = match cs {
+            "slow" => Speed::Slow,
+            "fast" => Speed::Fast,
+            _ => Speed::Normal,
+        };
+        settings.cursor_speed = s;
+        updated = Some(s);
+    }
+    if let Some(val) = obj.get("speed") {
+        if let Some(num) = val.as_f64() {
+            settings.speed = num.clamp(0.0, 1.0);
+            if obj.get("cursor_speed").is_none() {
+                let s = if num < 0.34 {
+                    Speed::Slow
+                } else if num > 0.67 {
+                    Speed::Fast
+                } else {
+                    Speed::Normal
+                };
+                settings.cursor_speed = s;
+                updated = Some(s);
+            }
+        } else if let Some(sp) = val.as_str() {
+            let s = match sp {
+                "slow" => Speed::Slow,
+                "fast" => Speed::Fast,
+                _ => Speed::Normal,
+            };
+            settings.cursor_speed = s;
+            settings.speed = match s {
+                Speed::Slow => 0.2,
+                Speed::Normal => 0.5,
+                Speed::Fast => 0.9,
+            };
+            updated = Some(s);
+        }
+    }
+    updated
+}
+
 #[cfg(windows)]
 mod win_app {
     use super::*;
     use std::cell::RefCell;
-    use std::rc::Rc;
     use std::collections::VecDeque;
-    use std::sync::{Arc, Mutex};
+    use std::rc::Rc;
     use std::sync::mpsc::{self, Receiver, Sender};
+    use std::sync::{Arc, Mutex};
 
     use freefall_client_core::backend::Capture;
     use freefall_client_core::fakes;
@@ -68,7 +141,9 @@ mod win_app {
     use freefall_ui_core::disclosure::{self, CaptureMode, Consent};
     use freefall_ui_core::onboarding::{OnboardingFacts, OnboardingFlow, OnboardingStep};
     use freefall_ui_core::settings::{
-        AppMode, SpeechEngineKind, brain_launch, chatgpt_plan, memory::MemoryContents, model_choice,
+        AppMode, SpeechEngineKind, brain_launch, chatgpt_plan,
+        memory::MemoryContents,
+        model_choice,
         task_book::{self, StepStatus, TaskRecord, TaskStep, TaskUpdate},
     };
     use freefall_windows::win::capture::WinCaptureStream;
@@ -82,17 +157,15 @@ mod win_app {
     use windows::Win32::System::SystemInformation::GetTickCount64;
     use windows::Win32::System::Threading::CreateMutexW;
     use windows::Win32::UI::HiDpi::{
-        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
-        SetProcessDpiAwarenessContext,
+        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
     };
     use windows::Win32::UI::Input::HRAWINPUT;
     use windows::Win32::UI::Shell::NIN_SELECT;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GWLP_USERDATA, GetMessageW,
-        GetWindowLongPtrW, PBT_APMSUSPEND, PostMessageW, PostQuitMessage, RegisterClassW,
-        SendMessageW, SetTimer, SetWindowLongPtrW, TranslateMessage, WM_APP, WM_COPYDATA,
-        WM_DESTROY, WM_INPUT, WM_POWERBROADCAST, WM_RBUTTONUP, WM_TIMER, WM_WTSSESSION_CHANGE,
-        WNDCLASSW, WS_OVERLAPPEDWINDOW, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GWLP_USERDATA, GetMessageW, GetWindowLongPtrW,
+        PBT_APMSUSPEND, PostMessageW, PostQuitMessage, RegisterClassW, SendMessageW, SetTimer, SetWindowLongPtrW,
+        TranslateMessage, WM_APP, WM_COPYDATA, WM_DESTROY, WM_INPUT, WM_POWERBROADCAST, WM_RBUTTONUP, WM_TIMER,
+        WM_WTSSESSION_CHANGE, WNDCLASSW, WS_OVERLAPPEDWINDOW, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
     };
     use windows::core::PCWSTR;
 
@@ -100,25 +173,26 @@ mod win_app {
     use crate::audio::render::AudioRenderThread;
     use crate::audio::tts::{TtsEngine, list_voices};
     use crate::autostart;
-    use crate::brain::{BrainLaunchConfig, BrainStatus, BrainSupervisor};
+    use crate::brain::{BrainLaunchConfig, BrainSupervisor};
     use crate::draw_controller::{DrawController, DrawOutcome};
     use crate::hotkeys::{
-        ELEVATED_FOREGROUND_MESSAGE, HotkeyController, HotkeyEvent, LivenessAction,
-        foreground_is_elevated, is_cjk_ime_installed,
+        ELEVATED_FOREGROUND_MESSAGE, HotkeyController, HotkeyEvent, LivenessAction, foreground_is_elevated,
+        is_cjk_ime_installed,
     };
     use crate::ipc::{PageAction, encode_host_message, parse_message};
     use crate::overlay::{OverlayCommand, OverlayController, OverlayEvent, UiaNotifier};
     use crate::popover::{PopoverToggleGuard, position_for_tray};
     use crate::power;
     use crate::tray::{
-        MENU_HISTORY, MENU_OPEN, MENU_QUIT, MENU_SETTINGS, MENU_UPDATE, TrayIcon,
-        WM_TRAY_CALLBACK, register_taskbar_created,
+        MENU_HISTORY, MENU_OPEN, MENU_QUIT, MENU_SETTINGS, MENU_UPDATE, TrayIcon, WM_TRAY_CALLBACK,
+        register_taskbar_created,
     };
     use crate::windows_ui::{
         ChromeKind, ChromeWindow, WM_HOST_ACTION, WM_POPOVER_DEACTIVATED, should_use_solid_surface,
     };
 
     const WM_SESSION_EVENT: u32 = WM_APP + 30;
+    const WM_BG_RESULT: u32 = WM_APP + 31;
     const TIMER_MAINTENANCE_ID: usize = 1;
 
     fn wide_z(s: &str) -> Vec<u16> {
@@ -127,29 +201,90 @@ mod win_app {
         v
     }
 
-    fn speed_from_factor(f: f64) -> freefall_ui_core::theme::buddy::Speed {
-        if f < 0.8 {
-            freefall_ui_core::theme::buddy::Speed::Slow
-        } else if f > 1.25 {
-            freefall_ui_core::theme::buddy::Speed::Fast
+    fn speed_from_buddy_speed(s: freefall_ui_core::theme::buddy::Speed) -> freefall_ui_core::theme::buddy::Speed {
+        s
+    }
+
+    fn speed_from_factor(factor: f64) -> freefall_ui_core::theme::buddy::Speed {
+        use freefall_ui_core::theme::buddy::Speed;
+        if factor <= 0.72 {
+            Speed::Slow
+        } else if factor >= 1.25 {
+            Speed::Fast
         } else {
-            freefall_ui_core::theme::buddy::Speed::Normal
+            Speed::Normal
         }
     }
 
-    fn pointer_tol_from_setting(
-        p: freefall_ui_core::settings::PointerTolerancePreset,
-    ) -> PointerTolerance {
+    fn cursor_point_physical() -> freefall_client_core::protocol::Point {
+        let mut pt = windows::Win32::Foundation::POINT::default();
+        let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt) };
+        freefall_client_core::protocol::Point {
+            x: pt.x as f64,
+            y: pt.y as f64,
+        }
+    }
+
+    fn default_diag_for_settings(settings: &Settings) -> freefall_ui_core::settings::key_check::ApiDiagnostic {
+        let p = brain_launch::provider(&settings.provider);
+        let caps = brain_launch::capabilities(p.name, &settings.model);
+        if p.scripted() {
+            return freefall_ui_core::settings::key_check::ApiDiagnostic {
+                state: freefall_ui_core::settings::key_check::ApiState::Ready,
+                title: "Demo mode ready".into(),
+                detail: "Offline scripted fixture active; no API key required.".into(),
+                recommendation: String::new(),
+                http_status: None,
+            };
+        }
+        if matches!(p.vendor, "ollama" | "lmstudio" | "openai-compatible") {
+            return freefall_ui_core::settings::key_check::ApiDiagnostic {
+                state: freefall_ui_core::settings::key_check::ApiState::NotConfigured,
+                title: "Local model endpoint".into(),
+                detail: format!(
+                    "Click Check connection to verify {} at {}.",
+                    p.name, settings.local_endpoint
+                ),
+                recommendation: if caps.image_understanding {
+                    p.key_hint.into()
+                } else {
+                    "Chosen model may lack vision; test with a vision model such as qwen2.5vl:7b.".into()
+                },
+                http_status: None,
+            };
+        }
+        if let Some(acct) = p.key_account {
+            if let Some(m) = secrets::masked_suffix(acct) {
+                return freefall_ui_core::settings::key_check::ApiDiagnostic {
+                    state: freefall_ui_core::settings::key_check::ApiState::Authenticated,
+                    title: format!("Key stored ({m})"),
+                    detail: "Click Check connection to verify live provider & model availability.".into(),
+                    recommendation: String::new(),
+                    http_status: None,
+                };
+            }
+            return freefall_ui_core::settings::key_check::ApiDiagnostic {
+                state: freefall_ui_core::settings::key_check::ApiState::NotConfigured,
+                title: "API key not configured".into(),
+                detail: format!("No credential saved for {}.", p.name),
+                recommendation: p.key_hint.into(),
+                http_status: None,
+            };
+        }
+        freefall_ui_core::settings::key_check::ApiDiagnostic {
+            state: freefall_ui_core::settings::key_check::ApiState::Authenticated,
+            title: format!("{} selected", p.name),
+            detail: p.key_hint.into(),
+            recommendation: String::new(),
+            http_status: None,
+        }
+    }
+
+    fn pointer_tol_from_setting(p: freefall_ui_core::settings::PointerTolerancePreset) -> PointerTolerance {
         match p {
-            freefall_ui_core::settings::PointerTolerancePreset::Sensitive => {
-                PointerTolerance::Sensitive
-            }
-            freefall_ui_core::settings::PointerTolerancePreset::Assistive => {
-                PointerTolerance::Assistive
-            }
-            freefall_ui_core::settings::PointerTolerancePreset::Standard => {
-                PointerTolerance::Standard
-            }
+            freefall_ui_core::settings::PointerTolerancePreset::Sensitive => PointerTolerance::Sensitive,
+            freefall_ui_core::settings::PointerTolerancePreset::Assistive => PointerTolerance::Assistive,
+            freefall_ui_core::settings::PointerTolerancePreset::Standard => PointerTolerance::Standard,
         }
     }
 
@@ -157,9 +292,7 @@ mod win_app {
         let mut r = windows::Win32::Foundation::RECT::default();
         unsafe {
             let fg = windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow();
-            if fg.is_invalid()
-                || windows::Win32::UI::WindowsAndMessaging::GetWindowRect(fg, &mut r).is_err()
-            {
+            if fg.is_invalid() || windows::Win32::UI::WindowsAndMessaging::GetWindowRect(fg, &mut r).is_err() {
                 return None;
             }
         }
@@ -215,23 +348,213 @@ mod win_app {
     }
 
     struct ChannelSink {
-        tx: Sender<UiEvent>,
+        job_gen: u64,
+        tx: Sender<(u64, UiEvent)>,
         main_hwnd: HWND,
     }
     // SAFETY: Windows HWND is just a window handle id valid to post messages across threads.
     unsafe impl Send for ChannelSink {}
     impl UiSink for ChannelSink {
         fn emit(&mut self, event: UiEvent) {
-            let _ = self.tx.send(event);
+            let _ = self.tx.send((self.job_gen, event));
             unsafe {
-                let _ = PostMessageW(
-                    Some(self.main_hwnd),
-                    WM_SESSION_EVENT,
-                    WPARAM(0),
-                    LPARAM(0),
-                );
+                let _ = PostMessageW(Some(self.main_hwnd), WM_SESSION_EVENT, WPARAM(0), LPARAM(0));
             }
         }
+    }
+
+    enum BgJob {
+        ValidateAndSaveKey {
+            job_gen: u64,
+            provider: String,
+            model: String,
+            account: String,
+            key: String,
+            local_endpoint: String,
+            force: bool,
+        },
+        TestConnection {
+            job_gen: u64,
+            provider: String,
+            model: String,
+            key: Option<String>,
+            local_endpoint: String,
+        },
+        ProbeLocalModels {
+            job_gen: u64,
+            endpoint: String,
+            provider: String,
+        },
+        CheckUpdates {
+            job_gen: u64,
+        },
+        DownloadUpdate {
+            job_gen: u64,
+            offer: freefall_ui_core::settings::update_check::Offer,
+            allow_unsigned: bool,
+        },
+        WaitBrainReady {
+            job_gen: u64,
+            url: String,
+            log_path: std::path::PathBuf,
+            bundled: bool,
+            port: u16,
+            provider: String,
+        },
+        Shutdown,
+    }
+
+    enum BgResult {
+        KeyValidated {
+            job_gen: u64,
+            provider: String,
+            account: String,
+            key: String,
+            force: bool,
+            diag: freefall_ui_core::settings::key_check::ApiDiagnostic,
+            models: Vec<String>,
+        },
+        ConnectionTested {
+            job_gen: u64,
+            diag: freefall_ui_core::settings::key_check::ApiDiagnostic,
+            models: Vec<String>,
+        },
+        LocalModelsProbed {
+            job_gen: u64,
+            diag: freefall_ui_core::settings::key_check::ApiDiagnostic,
+            models: Vec<String>,
+        },
+        UpdatesChecked {
+            job_gen: u64,
+            outcome: freefall_ui_core::settings::update_check::Outcome,
+        },
+        UpdateDownloaded {
+            job_gen: u64,
+            version: String,
+            res: Result<std::path::PathBuf, String>,
+        },
+        BrainPollFinished {
+            job_gen: u64,
+            ready: bool,
+            log_path: std::path::PathBuf,
+            bundled: bool,
+            port: u16,
+            provider: String,
+        },
+    }
+
+    fn spawn_bg_worker(main_hwnd: HWND) -> (Sender<BgJob>, Receiver<BgResult>, Option<std::thread::JoinHandle<()>>) {
+        let (job_tx, job_rx) = mpsc::channel::<BgJob>();
+        let (res_tx, res_rx) = mpsc::channel::<BgResult>();
+        let hwnd_raw = main_hwnd.0 as isize;
+        let handle = std::thread::Builder::new()
+            .name("orbit-bg".into())
+            .spawn(move || {
+                let notify = |tx: &Sender<BgResult>, r: BgResult| {
+                    let _ = tx.send(r);
+                    unsafe {
+                        let _ = PostMessageW(Some(HWND(hwnd_raw as *mut _)), WM_BG_RESULT, WPARAM(0), LPARAM(0));
+                    }
+                };
+                while let Ok(job) = job_rx.recv() {
+                    match job {
+                        BgJob::Shutdown => break,
+                        BgJob::ValidateAndSaveKey {
+                            job_gen,
+                            provider,
+                            model,
+                            account,
+                            key,
+                            local_endpoint,
+                            force,
+                        } => {
+                            let (diag, models) =
+                                secrets::validate_provider_http(&provider, &model, &key, &local_endpoint);
+                            notify(
+                                &res_tx,
+                                BgResult::KeyValidated {
+                                    job_gen,
+                                    provider,
+                                    account,
+                                    key,
+                                    force,
+                                    diag,
+                                    models,
+                                },
+                            );
+                        }
+                        BgJob::TestConnection {
+                            job_gen,
+                            provider,
+                            model,
+                            key,
+                            local_endpoint,
+                        } => {
+                            let effective_key = key.unwrap_or_else(|| {
+                                brain_launch::provider(&provider)
+                                    .key_account
+                                    .and_then(|a| secrets::read_secret(a).ok().flatten())
+                                    .unwrap_or_default()
+                            });
+                            let (diag, models) =
+                                secrets::validate_provider_http(&provider, &model, &effective_key, &local_endpoint);
+                            notify(&res_tx, BgResult::ConnectionTested { job_gen, diag, models });
+                        }
+                        BgJob::ProbeLocalModels {
+                            job_gen,
+                            endpoint,
+                            provider,
+                        } => {
+                            let (diag, models) = secrets::validate_provider_http(&provider, "", "", &endpoint);
+                            notify(&res_tx, BgResult::LocalModelsProbed { job_gen, diag, models });
+                        }
+                        BgJob::CheckUpdates { job_gen } => {
+                            let outcome = crate::update::check_for_updates(crate::diag::APP_VERSION);
+                            notify(&res_tx, BgResult::UpdatesChecked { job_gen, outcome });
+                        }
+                        BgJob::DownloadUpdate {
+                            job_gen,
+                            offer,
+                            allow_unsigned,
+                        } => {
+                            let version = offer.version.clone();
+                            let res = crate::update::download_verified_update(&offer, allow_unsigned);
+                            notify(&res_tx, BgResult::UpdateDownloaded { job_gen, version, res });
+                        }
+                        BgJob::WaitBrainReady {
+                            job_gen,
+                            url,
+                            log_path,
+                            bundled,
+                            port,
+                            provider,
+                        } => {
+                            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+                            let mut ready = false;
+                            while std::time::Instant::now() < deadline {
+                                if crate::brain::probe_ws_handshake(&url) {
+                                    ready = true;
+                                    break;
+                                }
+                                std::thread::sleep(std::time::Duration::from_millis(100));
+                            }
+                            notify(
+                                &res_tx,
+                                BgResult::BrainPollFinished {
+                                    job_gen,
+                                    ready,
+                                    log_path,
+                                    bundled,
+                                    port,
+                                    provider,
+                                },
+                            );
+                        }
+                    }
+                }
+            })
+            .ok();
+        (job_tx, res_rx, handle)
     }
 
     struct ActiveSession {
@@ -282,8 +605,19 @@ mod win_app {
         share_win: Option<ChromeWindow>,
         actions_tx: Sender<String>,
         actions_rx: Receiver<String>,
-        ui_events_rx: Receiver<UiEvent>,
-        ui_events_tx: Sender<UiEvent>,
+        ui_events_rx: Receiver<(u64, UiEvent)>,
+        ui_events_tx: Sender<(u64, UiEvent)>,
+        bg_tx: Sender<BgJob>,
+        bg_rx: Receiver<BgResult>,
+        bg_thread: Option<std::thread::JoinHandle<()>>,
+        validation_gen: u64,
+        session_gen: u64,
+        brain_gen: u64,
+        update_gen: u64,
+        api_diag: freefall_ui_core::settings::key_check::ApiDiagnostic,
+        discovered_models: Vec<String>,
+        last_validated_label: Option<String>,
+        last_error_diag: Option<String>,
         brain: BrainSupervisor,
         session: Option<ActiveSession>,
         brain_session_id: Option<String>,
@@ -342,10 +676,7 @@ mod win_app {
                 consent_covered: consent.covers(&rec),
                 permissions_granted: false,
             };
-            let onboarding_flow = OnboardingFlow::resume(
-                settings.onboarding_resume_step.as_deref(),
-                resume_facts,
-            );
+            let onboarding_flow = OnboardingFlow::resume(settings.onboarding_resume_step.as_deref(), resume_facts);
 
             let tasks = std::fs::read_to_string(history_path())
                 .ok()
@@ -353,11 +684,9 @@ mod win_app {
                 .unwrap_or_default();
 
             let mut settings = settings;
-            if is_cjk_ime_installed()
-                && settings.shortcuts.talk == freefall_ui_core::shortcuts::Shortcut::DEFAULT_TALK
+            if is_cjk_ime_installed() && settings.shortcuts.talk == freefall_ui_core::shortcuts::Shortcut::DEFAULT_TALK
             {
-                settings.shortcuts.talk =
-                    freefall_ui_core::shortcuts::Shortcut::CJK_DEFAULT_TALK;
+                settings.shortcuts.talk = freefall_ui_core::shortcuts::Shortcut::CJK_DEFAULT_TALK;
             }
             let talk_sc = settings.shortcuts.talk;
             let open_sc = settings
@@ -367,13 +696,14 @@ mod win_app {
             let hotkeys = HotkeyController::start(talk_sc, open_sc).ok();
             let _ = HotkeyController::register_raw_input_esc(main_hwnd);
 
+            let (bg_tx, bg_rx, bg_thread) = spawn_bg_worker(main_hwnd);
+            let initial_diag = default_diag_for_settings(&settings);
             let overlay = OverlayController::start();
             overlay.send(OverlayCommand::SetVisible(settings.show_buddy));
+            overlay.send(OverlayCommand::SetRobotMode(settings.robot_companion));
             overlay.send(OverlayCommand::SetFollowCursor(settings.follow_cursor));
-            overlay.send(OverlayCommand::SetSpeed(speed_from_factor(settings.speed)));
-            overlay.send(OverlayCommand::SetVisibleToModel(
-                settings.let_model_see_freefall,
-            ));
+            overlay.send(OverlayCommand::SetSpeed(speed_from_buddy_speed(settings.cursor_speed)));
+            overlay.send(OverlayCommand::SetVisibleToModel(settings.let_model_see_freefall));
 
             let audio_render = AudioRenderThread::start();
             let tts = TtsEngine::start(audio_render.handle.clone());
@@ -400,6 +730,17 @@ mod win_app {
                 actions_rx,
                 ui_events_rx,
                 ui_events_tx,
+                bg_tx,
+                bg_rx,
+                bg_thread,
+                validation_gen: 1,
+                session_gen: 1,
+                brain_gen: 1,
+                update_gen: 1,
+                api_diag: initial_diag,
+                discovered_models: Vec::new(),
+                last_validated_label: None,
+                last_error_diag: None,
                 brain: BrainSupervisor::new(),
                 session: None,
                 brain_session_id: None,
@@ -473,11 +814,7 @@ mod win_app {
         }
 
         fn effective_mode(&self) -> AppMode {
-            brain_launch::effective_mode(
-                self.settings.mode,
-                &self.settings.provider,
-                self.settings.drive_consent,
-            )
+            brain_launch::effective_mode(self.settings.mode, &self.settings.provider, self.settings.drive_consent)
         }
 
         fn toggle_popover(&mut self) {
@@ -586,37 +923,27 @@ mod win_app {
                 self.buddy_state,
                 BuddyState::Working | BuddyState::Thinking | BuddyState::Waiting
             );
-            let cm = if self.settings.capture_mode == CaptureMode::App
-                && !self.settings.private_app.is_empty()
-            {
-                CaptureMode::App
-            } else {
-                CaptureMode::Screen
-            };
             let sending_text = disclosure::menu_bar_title(
-                cm,
-                self.settings
-                    .capture_mode
-                    .eq(&CaptureMode::App)
+                self.settings.capture_mode,
+                (self.settings.capture_mode == CaptureMode::App && !self.settings.private_app.trim().is_empty())
                     .then_some(self.settings.private_app.as_str()),
                 &rec,
                 working,
             );
 
-            let current_task = task_book::active_index(self.brain_session_id.as_deref(), &self.tasks)
-                .map(|i| {
-                    let t = &self.tasks[i];
-                    let secs = (now_epoch_ms().saturating_sub(t.started_epoch_ms)) / 1000;
-                    json!({
-                        "title": t.title,
-                        "elapsed_text": format!("{}:{:02}", secs / 60, secs % 60),
-                        "steps": t.steps.iter().map(|st| json!({
-                            "text": st.text,
-                            "status": st.status,
-                            "duration_text": format!("{:.1} s", st.total_ms() / 1000.0),
-                        })).collect::<Vec<_>>(),
-                    })
-                });
+            let current_task = task_book::active_index(self.brain_session_id.as_deref(), &self.tasks).map(|i| {
+                let t = &self.tasks[i];
+                let secs = (now_epoch_ms().saturating_sub(t.started_epoch_ms)) / 1000;
+                json!({
+                    "title": t.title,
+                    "elapsed_text": format!("{}:{:02}", secs / 60, secs % 60),
+                    "steps": t.steps.iter().map(|st| json!({
+                        "text": st.text,
+                        "status": st.status,
+                        "duration_text": format!("{:.1} s", st.total_ms() / 1000.0),
+                    })).collect::<Vec<_>>(),
+                })
+            });
 
             let recent: Vec<Value> = self
                 .tasks
@@ -684,6 +1011,16 @@ mod win_app {
                 "answer_note": self.answer_note,
                 "current_task": current_task,
                 "recent": recent,
+                "appearance": self.settings.appearance,
+                "provider": self.settings.provider,
+                "model": self.settings.model,
+                "caps": brain_launch::capabilities(&self.settings.provider, &self.settings.model),
+                "api_state": self.api_diag.state.as_str(),
+                "api_diag": self.api_diag,
+                "splash_ready": self.conn == ConnState::Connected
+                    || self.brain.is_managing_child()
+                    || p.scripted()
+                    || !self.discovered_models.is_empty(),
             });
             win.send_json(&encode_host_message("state", &payload));
         }
@@ -695,9 +1032,19 @@ mod win_app {
             let providers: Vec<Value> = brain_launch::PROVIDERS
                 .iter()
                 .map(|p| {
+                    let is_active = p.name.eq_ignore_ascii_case(&self.settings.provider);
+                    let model_for_caps = if is_active && !self.settings.model.is_empty() {
+                        self.settings.model.as_str()
+                    } else {
+                        p.default_model
+                    };
                     json!({
                         "name": p.name,
+                        "vendor": p.vendor,
+                        "default_model": p.default_model,
                         "key_hint": p.key_hint,
+                        "key_account": p.key_account,
+                        "caps": brain_launch::capabilities(p.name, model_for_caps),
                         "hidden": false,
                     })
                 })
@@ -742,11 +1089,40 @@ mod win_app {
                 })
                 .collect();
 
+            let wv_ver = crate::webview::runtime_version();
+            let diagnostics = json!({
+                "version": crate::diag::APP_VERSION,
+                "backend_status": match self.conn {
+                    ConnState::Off => if self.brain.is_managing_child() { "Running (idle)" } else { "Not started" },
+                    ConnState::Connecting => "Connecting…",
+                    ConnState::Connected => "Connected",
+                    ConnState::Unreachable => "Unreachable",
+                },
+                "webview2_version": wv_ver.clone().unwrap_or_else(|| "Not detected".into()),
+                "webview2_ok": wv_ver.is_some(),
+                "mic_count": microphones.len(),
+                "mic_ok": !microphones.is_empty(),
+                "voices_count": voices.len(),
+                "local_endpoint": self.settings.local_endpoint,
+                "discovered_models_count": self.discovered_models.len(),
+                "active_provider": self.settings.provider,
+                "active_model": self.settings.model,
+                "active_caps": brain_launch::capabilities(&self.settings.provider, &self.settings.model),
+                "api_diag": self.api_diag,
+                "last_error": self.last_error_diag.as_ref().or(self.brain_note.as_ref()),
+                "capture_check_note": self.capture_check_note,
+                "hooks_active": self.hotkeys.is_some(),
+            });
+
             let payload = json!({
                 "requested_pane": self.requested_settings_pane,
                 "settings": self.settings,
                 "providers": providers,
                 "key_statuses": key_statuses,
+                "api_diag": self.api_diag,
+                "discovered_models": self.discovered_models,
+                "last_validated": self.last_validated_label,
+                "diagnostics": diagnostics,
                 "running_apps": running_app_names(),
                 "talk_shortcut": self.settings.shortcuts.talk.display(),
                 "open_shortcut": self.settings.shortcuts.open.map(|s| s.display()).unwrap_or_default(),
@@ -765,11 +1141,7 @@ mod win_app {
             };
             let p = brain_launch::provider(&self.settings.provider);
             let rec = self.recipients_now();
-            let disc = disclosure::first_run(
-                &rec,
-                self.settings.voice_local,
-                self.settings.memory_enabled,
-            );
+            let disc = disclosure::first_run(&rec, self.settings.voice_local, self.settings.memory_enabled);
             let facts = OnboardingFacts {
                 consent_covered: self.consent().covers(&rec),
                 permissions_granted: self.esc_tested_in_onboarding,
@@ -855,11 +1227,7 @@ mod win_app {
                 return;
             };
             let rec = self.recipients_now();
-            let disc = disclosure::first_run(
-                &rec,
-                self.settings.voice_local,
-                self.settings.memory_enabled,
-            );
+            let disc = disclosure::first_run(&rec, self.settings.voice_local, self.settings.memory_enabled);
             let payload = json!({
                 "disclosure_text": disc,
                 "disclosure_new_line": disclosure::new_recipients_line(&self.consent().unaccepted(&rec)),
@@ -877,12 +1245,30 @@ mod win_app {
             win.send_json(&encode_host_message("state", &payload));
         }
 
+        fn close_active_session(&mut self) {
+            self.session_gen = self.session_gen.wrapping_add(1);
+            if let Some(mut s) = self.session.take() {
+                s.close();
+            }
+            self.conn = ConnState::Off;
+            self.brain_session_id = None;
+            self.pending_confirm = None;
+            self.overlay.send(OverlayCommand::ResolveConfirm);
+        }
+
         fn ensure_session_connected(&mut self) {
             if !self.disclosure_accepted() {
                 self.open_chrome_window(ChromeKind::Share, None);
                 return;
             }
             if self.session.is_some() {
+                return;
+            }
+            if let Err(msg) = resolve_capture_target_gate(self.settings.capture_mode, &self.settings.private_app) {
+                self.conn = ConnState::Unreachable;
+                self.last_error_diag = Some(msg.into());
+                self.brain_note = Some(msg.into());
+                self.push_all_views();
                 return;
             }
             self.conn = ConnState::Connecting;
@@ -898,59 +1284,82 @@ mod win_app {
                 voice_language: self.settings.voice_language.clone(),
                 speech_model: self.settings.speech_model.clone(),
             };
-            match self.brain.ensure_ready(&cfg, self.settings.auto_start_brain) {
-                BrainStatus::Ready { external } => {
+            match self.brain.begin_start(&cfg, self.settings.auto_start_brain) {
+                Ok(None) => {
+                    let external = !self.brain.is_managing_child();
                     self.brain_note = external.then(|| {
                         let key_saved = brain_launch::provider(&self.settings.provider)
                             .key_account
                             .is_some_and(secrets::has_secret);
-                        brain_launch::external_brain_note(
-                            &self.settings.brain_url,
-                            &self.settings.provider,
-                            key_saved,
-                        )
+                        brain_launch::external_brain_note(&self.settings.brain_url, &self.settings.provider, key_saved)
+                    });
+                    self.connect_session_worker();
+                }
+                Ok(Some((log_path, bundled, port))) => {
+                    self.brain_gen = self.brain_gen.wrapping_add(1);
+                    let _ = self.bg_tx.send(BgJob::WaitBrainReady {
+                        job_gen: self.brain_gen,
+                        url: self.settings.brain_url.clone(),
+                        log_path,
+                        bundled,
+                        port,
+                        provider: self.settings.provider.clone(),
                     });
                 }
-                BrainStatus::Failed(reason) => {
+                Err(reason) => {
+                    let clean = brain_launch::redact(&reason, &[]);
                     self.conn = ConnState::Unreachable;
-                    self.brain_note = Some(brain_launch::redact(&reason, &[]));
-                    self.push_popover_state();
-                    return;
+                    self.last_error_diag = Some(clean.clone());
+                    self.brain_note = Some(clean);
+                    self.push_all_views();
                 }
-                _ => {}
             }
+        }
 
+        fn connect_session_worker(&mut self) {
+            if self.session.is_some() {
+                return;
+            }
             let eff_mode = match self.effective_mode() {
                 AppMode::DryRun => Mode::DryRun,
                 AppMode::Background => Mode::Background,
                 AppMode::Drive => Mode::Drive,
                 AppMode::Guide => Mode::Guide,
             };
-            // §6.11: Drive requires global hooks installed BEFORE connecting; refuse if unavailable.
+            // Drive requires global hooks installed BEFORE connecting; refuse if unavailable.
             if eff_mode == Mode::Drive && self.hotkeys.is_none() {
                 self.conn = ConnState::Unreachable;
-                self.brain_note = Some(
-                    "Drive mode cannot start because Windows input hooks failed to install."
-                        .into(),
-                );
-                self.push_popover_state();
+                let msg = "Drive mode cannot start because Windows input hooks failed to install.";
+                self.last_error_diag = Some(msg.into());
+                self.brain_note = Some(msg.into());
+                self.push_all_views();
                 return;
             }
 
+            let target = match resolve_capture_target_gate(self.settings.capture_mode, &self.settings.private_app) {
+                Ok(t) => t.map(str::to_string),
+                Err(msg) => {
+                    self.conn = ConnState::Unreachable;
+                    self.last_error_diag = Some(msg.into());
+                    self.brain_note = Some(msg.into());
+                    self.push_all_views();
+                    return;
+                }
+            };
+
             let display = freefall_windows::win::capture::display_under_cursor();
-            let scope = if self.settings.capture_mode == CaptureMode::App
-                && !self.settings.private_app.is_empty()
-            {
-                match freefall_windows::win::find_target(&self.settings.private_app) {
+            let scope = if let Some(app_name) = target {
+                match freefall_windows::win::find_target(&app_name) {
                     Ok(binding) => CaptureScope::Private {
                         display,
                         binding,
-                        name: self.settings.private_app.clone(),
+                        name: app_name,
                     },
                     Err(e) => {
                         self.conn = ConnState::Unreachable;
+                        self.last_error_diag = Some(e.clone());
                         self.brain_note = Some(e);
-                        self.push_popover_state();
+                        self.push_all_views();
                         return;
                     }
                 }
@@ -970,21 +1379,22 @@ mod win_app {
             let fake = self.fake_mode;
             let voice_out_cap = self.settings.voice_on;
             let draw_cap = self.settings.drawing_on;
-            let draw_visible_cap = self.settings.drawing_on
-                && self.settings.drawings_visible
-                && self.settings.let_model_see_freefall;
+            let draw_visible_cap =
+                self.settings.drawing_on && self.settings.drawings_visible && self.settings.let_model_see_freefall;
             let user_queue = self.session_user_events.clone();
             if let Ok(mut q) = user_queue.lock() {
                 q.clear();
             }
             let (cmd_tx, cmd_rx) = mpsc::channel::<UiCommand>();
+            self.session_gen = self.session_gen.wrapping_add(1);
             let sink = ChannelSink {
+                job_gen: self.session_gen,
                 tx: self.ui_events_tx.clone(),
                 main_hwnd: self.main_hwnd,
             };
 
             let join = std::thread::Builder::new()
-                .name("freefall-session".into())
+                .name("orbit-session".into())
                 .spawn(move || {
                     run_session_thread(
                         url,
@@ -1005,6 +1415,60 @@ mod win_app {
                 })
                 .ok();
             self.session = Some(ActiveSession { cmd_tx, join });
+        }
+
+        fn begin_talk(&mut self) {
+            self.audio_render.handle.stop_now();
+            self.tts.stop_now();
+            if self.talk_hold.on_talk_down() == TalkAction::StartMic {
+                if self.session.is_none() && self.disclosure_accepted() {
+                    self.ensure_session_connected();
+                }
+                if let Some(s) = self.session.as_ref() {
+                    s.send(UiCommand::TalkDown {
+                        pointer: cursor_point_physical(),
+                    });
+                }
+                self.overlay.send(OverlayCommand::SetState {
+                    state: BuddyState::Listening,
+                    detail: Some("Listening".into()),
+                });
+                if self.mic_capture.is_none() {
+                    match MicCaptureHandle::start(self.settings.mic_device_id.clone()) {
+                        Ok(h) => self.mic_capture = Some(h),
+                        Err(e) => {
+                            self.last_error_diag = Some(e.clone());
+                            self.brain_note = Some(e);
+                        }
+                    }
+                }
+                self.push_popover_state();
+            }
+        }
+
+        fn finish_talk(&mut self, ptr: freefall_client_core::protocol::Point) {
+            if let Some(mut mic) = self.mic_capture.take() {
+                mic.stop();
+            }
+            if let TalkAction::FlushAndSendAudioEnd { pointer } = self
+                .talk_hold
+                .on_talk_up(freefall_ui_core::flight::Point::new(ptr.x, ptr.y))
+            {
+                self.overlay.send(OverlayCommand::SetMicLevel(0.0));
+                self.overlay.send(OverlayCommand::SetState {
+                    state: BuddyState::Thinking,
+                    detail: Some("Thinking".into()),
+                });
+                if let Some(s) = self.session.as_ref() {
+                    s.send(UiCommand::TalkUp {
+                        pointer: freefall_client_core::protocol::Point {
+                            x: pointer.x,
+                            y: pointer.y,
+                        },
+                    });
+                }
+                self.push_popover_state();
+            }
         }
 
         fn ask(&mut self, text: String, replay: bool) {
@@ -1032,14 +1496,17 @@ mod win_app {
             match action {
                 PageAction::Ready => self.push_all_views(),
                 PageAction::Ask { text, replay } => self.ask(text, replay),
+                PageAction::TalkDown => self.begin_talk(),
+                PageAction::TalkUp => self.finish_talk(cursor_point_physical()),
                 PageAction::ToggleTalk => {
-                    self.brain_note = Some("Hold your talk hotkey or type in Ask (Voice capture lands in P4).".into());
-                    self.push_popover_state();
+                    if self.talk_hold.phase == TalkPhase::Listening {
+                        self.finish_talk(cursor_point_physical());
+                    } else {
+                        self.begin_talk();
+                    }
                 }
                 PageAction::RetryConnect => {
-                    if let Some(mut s) = self.session.take() {
-                        s.close();
-                    }
+                    self.close_active_session();
                     self.ensure_session_connected();
                 }
                 PageAction::AcceptModelOffer => {
@@ -1110,11 +1577,13 @@ mod win_app {
                     if let Some(mut hk) = self.hotkeys.take() {
                         hk.stop();
                     }
-                    if let Some(mut s) = self.session.take() {
-                        s.close();
-                    }
+                    self.close_active_session();
                     self.overlay.stop();
                     self.brain.stop();
+                    let _ = self.bg_tx.send(BgJob::Shutdown);
+                    if let Some(h) = self.bg_thread.take() {
+                        let _ = h.join();
+                    }
                     unsafe { PostQuitMessage(0) };
                 }
                 PageAction::AcceptDisclosure => {
@@ -1136,42 +1605,123 @@ mod win_app {
                     capture_mode,
                     private_app,
                 } => {
-                    self.settings.capture_mode = if capture_mode == "app" {
+                    let next_mode = if capture_mode == "app" {
                         CaptureMode::App
                     } else {
                         CaptureMode::Screen
                     };
+                    let changed = self.settings.capture_mode != next_mode || self.settings.private_app != private_app;
+                    self.settings.capture_mode = next_mode;
                     self.settings.private_app = private_app;
                     let _ = save_settings(&self.settings);
+                    if changed {
+                        self.close_active_session();
+                    }
                     self.push_all_views();
                 }
                 PageAction::SaveKey {
                     provider,
                     account,
                     key,
+                    force,
                 } => {
                     let p = brain_launch::provider(&provider);
                     if let Some(acct) = account.as_deref().or(p.key_account) {
-                        if let Err(e) = secrets::write_secret(acct, &key) {
-                            self.brain_note = Some(e);
-                        } else {
-                            let _ = secrets::check_api_key_http(&provider, &key);
-                            if let Some(next_p) = model_choice::provider_after_saving_key(
-                                &self.settings.provider,
-                                acct,
-                            ) {
-                                let np = brain_launch::provider(next_p);
-                                self.settings.provider = np.name.to_string();
-                                self.settings.model = np.default_model.to_string();
-                            }
-                            let _ = save_settings(&self.settings);
-                            self.restart_brain_and_session();
-                        }
+                        self.validation_gen = self.validation_gen.wrapping_add(1);
+                        let job_gen = self.validation_gen;
+                        self.api_diag = freefall_ui_core::settings::key_check::ApiDiagnostic {
+                            state: freefall_ui_core::settings::key_check::ApiState::Checking,
+                            title: format!("Verifying {}…", p.name),
+                            detail: "Testing credentials and model availability in the background.".into(),
+                            recommendation: String::new(),
+                            http_status: None,
+                        };
+                        let _ = self.bg_tx.send(BgJob::ValidateAndSaveKey {
+                            job_gen,
+                            provider: p.name.to_string(),
+                            model: if self.settings.provider.eq_ignore_ascii_case(p.name) {
+                                self.settings.model.clone()
+                            } else {
+                                p.default_model.to_string()
+                            },
+                            account: acct.to_string(),
+                            key,
+                            local_endpoint: self.settings.local_endpoint.clone(),
+                            force,
+                        });
                         self.push_all_views();
                     }
                 }
+                PageAction::TestConnection {
+                    provider,
+                    model,
+                    key,
+                    local_endpoint,
+                } => {
+                    let prov_name = if provider.trim().is_empty() {
+                        self.settings.provider.clone()
+                    } else {
+                        brain_launch::provider(&provider).name.to_string()
+                    };
+                    let eff_model = model
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or_else(|| self.settings.model.clone());
+                    let eff_endpoint = local_endpoint
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or_else(|| self.settings.local_endpoint.clone());
+                    self.validation_gen = self.validation_gen.wrapping_add(1);
+                    let job_gen = self.validation_gen;
+                    self.api_diag = freefall_ui_core::settings::key_check::ApiDiagnostic {
+                        state: freefall_ui_core::settings::key_check::ApiState::Checking,
+                        title: format!("Checking {prov_name}…"),
+                        detail: "Probing authentication and model availability…".into(),
+                        recommendation: String::new(),
+                        http_status: None,
+                    };
+                    let _ = self.bg_tx.send(BgJob::TestConnection {
+                        job_gen,
+                        provider: prov_name,
+                        model: eff_model,
+                        key,
+                        local_endpoint: eff_endpoint,
+                    });
+                    self.push_all_views();
+                }
+                PageAction::ProbeLocalModels { endpoint, backend } => {
+                    let prov_name = match backend.as_deref().unwrap_or(self.settings.local_backend.as_str()) {
+                        "lmstudio" => "LM Studio",
+                        "openai-compatible" => "Local OpenAI-Compatible",
+                        _ => "Local (Ollama)",
+                    };
+                    self.validation_gen = self.validation_gen.wrapping_add(1);
+                    let job_gen = self.validation_gen;
+                    self.api_diag = freefall_ui_core::settings::key_check::ApiDiagnostic {
+                        state: freefall_ui_core::settings::key_check::ApiState::Checking,
+                        title: format!("Scanning {endpoint}…"),
+                        detail: "Checking installed local models…".into(),
+                        recommendation: String::new(),
+                        http_status: None,
+                    };
+                    let _ = self.bg_tx.send(BgJob::ProbeLocalModels {
+                        job_gen,
+                        endpoint,
+                        provider: prov_name.into(),
+                    });
+                    self.push_all_views();
+                }
+                PageAction::RefreshDiagnostics => {
+                    self.push_all_views();
+                }
+                PageAction::ClearHistory => {
+                    self.tasks.clear();
+                    self.save_history();
+                    self.push_all_views();
+                }
                 PageAction::RemoveKey { account } => {
                     let _ = secrets::delete_secret(&account);
+                    self.validation_gen = self.validation_gen.wrapping_add(1);
+                    self.api_diag = default_diag_for_settings(&self.settings);
+                    self.last_validated_label = None;
                     self.restart_brain_and_session();
                     self.push_all_views();
                 }
@@ -1216,12 +1766,11 @@ mod win_app {
                     };
                     self.capture_check_note = Some(note);
                     self.push_onboarding_state();
+                    self.push_settings_state();
                 }
                 PageAction::RunOnboardingPractice => {
-                    self.practice_note = Some(
-                        "Preview: Find Jev in Directory -> Click #2 Search -> Done (0 real clicks)."
-                            .into(),
-                    );
+                    self.practice_note =
+                        Some("Preview: Find Jev in Directory -> Click #2 Search -> Done (0 real clicks).".into());
                     self.push_onboarding_state();
                 }
                 PageAction::OnboardingAction { action } => {
@@ -1241,10 +1790,8 @@ mod win_app {
                             if self.onboarding_flow.step == OnboardingStep::Share {
                                 let mut c = self.consent();
                                 c.accept(&rec);
-                                self.settings.disclosure_recipients = c
-                                    .accepted
-                                    .map(|s| s.into_iter().collect())
-                                    .unwrap_or_default();
+                                self.settings.disclosure_recipients =
+                                    c.accepted.map(|s| s.into_iter().collect()).unwrap_or_default();
                             }
                             let _ = self.onboarding_flow.next(facts);
                             if self.onboarding_flow.finished {
@@ -1300,57 +1847,23 @@ mod win_app {
                     self.push_popover_state();
                 }
                 PageAction::CheckUpdates => {
-                    use freefall_ui_core::settings::update_check::Outcome;
-                    let res = crate::update::check_for_updates(crate::diag::APP_VERSION);
-                    self.settings.last_update_check_epoch_s = Some(now_epoch_ms() / 1000);
-                    let _ = save_settings(&self.settings);
-                    match res {
-                        Outcome::Available(offer) => {
-                            self.update_note =
-                                Some(format!("Orbit {} is ready to download.", offer.version));
-                            self.available_update = Some(offer);
-                        }
-                        Outcome::Downloaded(offer) => {
-                            self.update_note =
-                                Some(format!("Orbit {} downloaded and verified.", offer.version));
-                            self.available_update = Some(offer);
-                        }
-                        Outcome::UpToDate(v) => {
-                            self.update_note = Some(format!("You are up to date (Orbit {v})."));
-                            self.available_update = None;
-                        }
-                        Outcome::NoKey { message, .. }
-                        | Outcome::NoBuild(message)
-                        | Outcome::Failed { message, .. } => {
-                            self.update_note = Some(message);
-                        }
-                    }
+                    self.update_gen = self.update_gen.wrapping_add(1);
+                    let job_gen = self.update_gen;
+                    self.update_note = Some("Checking for updates…".into());
+                    let _ = self.bg_tx.send(BgJob::CheckUpdates { job_gen });
                     self.push_popover_state();
                 }
                 PageAction::OpenUpdate => {
                     if let Some(offer) = self.available_update.clone() {
-                        match crate::update::download_verified_update(&offer, false) {
-                            Ok(msi) => {
-                                self.update_note =
-                                    Some(format!("Installing Orbit {}…", offer.version));
-                                self.push_popover_state();
-                                if let Err(e) = crate::update::launch_msi_install(&msi) {
-                                    self.update_note = Some(e);
-                                    self.push_popover_state();
-                                } else {
-                                    if let Some(mut s) = self.session.take() {
-                                        s.close();
-                                    }
-                                    self.overlay.stop();
-                                    self.brain.stop();
-                                    unsafe { PostQuitMessage(0) };
-                                }
-                            }
-                            Err(e) => {
-                                self.update_note = Some(e);
-                                self.push_popover_state();
-                            }
-                        }
+                        self.update_gen = self.update_gen.wrapping_add(1);
+                        let job_gen = self.update_gen;
+                        self.update_note = Some(format!("Downloading & verifying Orbit {}…", offer.version));
+                        let _ = self.bg_tx.send(BgJob::DownloadUpdate {
+                            job_gen,
+                            offer,
+                            allow_unsigned: false,
+                        });
+                        self.push_popover_state();
                     }
                 }
                 PageAction::DismissUpdate => {
@@ -1366,17 +1879,48 @@ mod win_app {
                 return;
             };
             let mut restart_needed = false;
+            let mut session_dispose = false;
             if let Some(p) = obj.get("provider").and_then(Value::as_str) {
                 let info = brain_launch::provider(p);
                 self.settings.provider = info.name.to_string();
                 if obj.get("reset_default_model").and_then(Value::as_bool) == Some(true) {
                     self.settings.model = info.default_model.to_string();
                 }
+                self.validation_gen = self.validation_gen.wrapping_add(1);
+                self.discovered_models.clear();
+                self.last_validated_label = None;
+                self.api_diag = default_diag_for_settings(&self.settings);
                 restart_needed = true;
             }
             if let Some(m) = obj.get("model").and_then(Value::as_str) {
-                self.settings.model = m.to_string();
-                restart_needed = true;
+                if self.settings.model != m {
+                    self.settings.model = m.to_string();
+                    self.validation_gen = self.validation_gen.wrapping_add(1);
+                    self.api_diag = default_diag_for_settings(&self.settings);
+                    restart_needed = true;
+                }
+            }
+            if let Some(ep) = obj.get("local_endpoint").and_then(Value::as_str) {
+                if self.settings.local_endpoint != ep {
+                    self.settings.local_endpoint = ep.to_string();
+                    self.validation_gen = self.validation_gen.wrapping_add(1);
+                    self.discovered_models.clear();
+                    restart_needed = true;
+                }
+            }
+            if let Some(lb) = obj.get("local_backend").and_then(Value::as_str) {
+                self.settings.local_backend = lb.to_string();
+            }
+            if let Some(app) = obj.get("appearance").and_then(Value::as_str) {
+                self.settings.appearance = match app {
+                    "light" => freefall_ui_core::settings::ThemeAppearance::Light,
+                    "system" => freefall_ui_core::settings::ThemeAppearance::System,
+                    _ => freefall_ui_core::settings::ThemeAppearance::Dark,
+                };
+            }
+            if let Some(b) = obj.get("robot_companion").and_then(Value::as_bool) {
+                self.settings.robot_companion = b;
+                self.overlay.send(OverlayCommand::SetRobotMode(b));
             }
             if let Some(v) = obj.get("brain_url").and_then(Value::as_str) {
                 self.settings.brain_url = v.to_string();
@@ -1395,14 +1939,18 @@ mod win_app {
                 self.settings.update_daily_check = b;
             }
             if let Some(b) = obj.get("confirm_risky").and_then(Value::as_bool) {
+                if self.settings.confirm_risky != b {
+                    session_dispose = true;
+                }
                 self.settings.confirm_risky = b;
             }
             if let Some(n) = obj.get("countdown").and_then(Value::as_u64) {
                 self.settings.countdown = (n as u8).clamp(1, 10);
             }
             if let Some(b) = obj.get("drive_consent").and_then(Value::as_bool) {
+                let prev = self.settings.drive_consent;
                 if b && !self.settings.drive_consent {
-                    // §6.11 explicit confirmation dialog before granting Drive consent.
+                    // Explicit confirmation dialog before granting Drive consent.
                     let msg = wide_z("Drive uses your real mouse and keyboard. Press Esc twice to stop.");
                     let title = wide_z("Allow Drive mode?");
                     let ans = unsafe {
@@ -1420,6 +1968,9 @@ mod win_app {
                 } else {
                     self.settings.drive_consent = b;
                 }
+                if prev != self.settings.drive_consent {
+                    session_dispose = true;
+                }
             }
             if let Some(tol) = obj.get("pointer_tolerance").and_then(Value::as_str) {
                 self.settings.pointer_tolerance = match tol {
@@ -1427,9 +1978,8 @@ mod win_app {
                     "assistive" => freefall_ui_core::settings::PointerTolerancePreset::Assistive,
                     _ => freefall_ui_core::settings::PointerTolerancePreset::Standard,
                 };
-                self.arbiter.set_tolerance(
-                    pointer_tol_from_setting(self.settings.pointer_tolerance),
-                );
+                self.arbiter
+                    .set_tolerance(pointer_tol_from_setting(self.settings.pointer_tolerance));
             }
             if let Some(b) = obj.get("show_buddy").and_then(Value::as_bool) {
                 self.settings.show_buddy = b;
@@ -1439,16 +1989,13 @@ mod win_app {
                 self.settings.follow_cursor = b;
                 self.overlay.send(OverlayCommand::SetFollowCursor(b));
             }
-            if let Some(sp) = obj.get("speed").and_then(Value::as_str) {
-                let s = match sp {
-                    "slow" => freefall_ui_core::theme::buddy::Speed::Slow,
-                    "fast" => freefall_ui_core::theme::buddy::Speed::Fast,
-                    _ => freefall_ui_core::theme::buddy::Speed::Normal,
-                };
-                self.settings.speed = s.factor();
+            if let Some(s) = apply_speed_fields(obj, &mut self.settings) {
                 self.overlay.send(OverlayCommand::SetSpeed(s));
             }
             if let Some(b) = obj.get("drawing_on").and_then(Value::as_bool) {
+                if self.settings.drawing_on != b {
+                    session_dispose = true;
+                }
                 self.settings.drawing_on = b;
                 self.draw_ctrl.drawing_on = b;
                 if !b {
@@ -1462,9 +2009,19 @@ mod win_app {
                 }
             }
             if let Some(b) = obj.get("drawings_visible").and_then(Value::as_bool) {
+                if self.settings.drawings_visible != b {
+                    session_dispose = true;
+                }
                 self.settings.drawings_visible = b;
             }
-            if let Some(b) = obj.get("let_model_see_freefall").and_then(Value::as_bool) {
+            if let Some(b) = obj
+                .get("let_model_see_freefall")
+                .or_else(|| obj.get("let_model_see_orbit"))
+                .and_then(Value::as_bool)
+            {
+                if self.settings.let_model_see_freefall != b {
+                    session_dispose = true;
+                }
                 self.settings.let_model_see_freefall = b;
                 self.overlay.send(OverlayCommand::SetVisibleToModel(b));
                 for w in [
@@ -1481,16 +2038,26 @@ mod win_app {
                 }
             }
             if let Some(cap) = obj.get("capture_mode").and_then(Value::as_str) {
-                self.settings.capture_mode = if cap == "app" {
+                let next_cap = if cap == "app" {
                     CaptureMode::App
                 } else {
                     CaptureMode::Screen
                 };
+                if self.settings.capture_mode != next_cap {
+                    session_dispose = true;
+                }
+                self.settings.capture_mode = next_cap;
             }
             if let Some(app) = obj.get("private_app").and_then(Value::as_str) {
+                if self.settings.private_app != app {
+                    session_dispose = true;
+                }
                 self.settings.private_app = app.to_string();
             }
             if let Some(b) = obj.get("memory_enabled").and_then(Value::as_bool) {
+                if self.settings.memory_enabled != b {
+                    session_dispose = true;
+                }
                 self.settings.memory_enabled = b;
             }
             if let Some(b) = obj.get("voice_local").and_then(Value::as_bool) {
@@ -1502,6 +2069,9 @@ mod win_app {
                 restart_needed = true;
             }
             if let Some(b) = obj.get("voice_on").and_then(Value::as_bool) {
+                if self.settings.voice_on != b {
+                    session_dispose = true;
+                }
                 self.settings.voice_on = b;
                 if !b {
                     self.audio_render.handle.stop_now();
@@ -1528,26 +2098,188 @@ mod win_app {
             let _ = save_settings(&self.settings);
             if restart_needed {
                 self.restart_brain_and_session();
+            } else if session_dispose {
+                self.close_active_session();
             }
         }
 
         fn restart_brain_and_session(&mut self) {
-            if let Some(mut s) = self.session.take() {
-                s.close();
-                self.conn = ConnState::Off;
-            }
-            if brain_launch::settings_change(
-                self.brain.is_managing_child(),
-                self.session.is_some(),
-            ) == brain_launch::SettingsChange::Restart
+            let had_session = self.session.is_some();
+            self.close_active_session();
+            self.brain_gen = self.brain_gen.wrapping_add(1);
+            if brain_launch::settings_change(self.brain.is_managing_child(), had_session)
+                == brain_launch::SettingsChange::Restart
             {
                 self.brain.stop();
             }
         }
 
+        fn process_bg_results(&mut self) {
+            let drained: Vec<BgResult> = self.bg_rx.try_iter().collect();
+            for res in drained {
+                match res {
+                    BgResult::KeyValidated {
+                        job_gen,
+                        provider,
+                        account,
+                        key,
+                        force,
+                        diag,
+                        models,
+                    } => {
+                        if job_gen != self.validation_gen {
+                            continue;
+                        }
+                        self.api_diag = diag.clone();
+                        if !models.is_empty() {
+                            self.discovered_models = models;
+                        }
+                        if should_accept_key_save(diag.state, force) {
+                            match secrets::write_secret(&account, &key) {
+                                Ok(()) => {
+                                    self.last_validated_label = Some(diag.title.clone());
+                                    if let Some(next_p) =
+                                        model_choice::provider_after_saving_key(&self.settings.provider, &account)
+                                    {
+                                        let np = brain_launch::provider(next_p);
+                                        self.settings.provider = np.name.to_string();
+                                        self.settings.model = np.default_model.to_string();
+                                    } else if !provider.is_empty() {
+                                        let np = brain_launch::provider(&provider);
+                                        self.settings.provider = np.name.to_string();
+                                    }
+                                    let _ = save_settings(&self.settings);
+                                    self.brain_note = None;
+                                    self.restart_brain_and_session();
+                                }
+                                Err(e) => {
+                                    self.last_error_diag = Some(e.clone());
+                                    self.brain_note = Some(e);
+                                }
+                            }
+                        } else {
+                            let err_msg = if diag.recommendation.is_empty() {
+                                format!("{}: {}", diag.title, diag.detail)
+                            } else {
+                                format!("{}: {} ({})", diag.title, diag.detail, diag.recommendation)
+                            };
+                            self.last_error_diag = Some(err_msg.clone());
+                            self.brain_note = Some(err_msg);
+                        }
+                        self.push_all_views();
+                    }
+                    BgResult::ConnectionTested { job_gen, diag, models }
+                    | BgResult::LocalModelsProbed { job_gen, diag, models } => {
+                        if job_gen != self.validation_gen {
+                            continue;
+                        }
+                        self.api_diag = diag.clone();
+                        if !models.is_empty() {
+                            self.discovered_models = models;
+                        }
+                        if matches!(
+                            diag.state,
+                            freefall_ui_core::settings::key_check::ApiState::Ready
+                                | freefall_ui_core::settings::key_check::ApiState::ModelAvailable
+                                | freefall_ui_core::settings::key_check::ApiState::Authenticated
+                        ) {
+                            self.last_validated_label = Some(diag.title.clone());
+                            self.last_error_diag = None;
+                        } else {
+                            self.last_error_diag = Some(format!("{}: {}", diag.title, diag.detail));
+                        }
+                        self.push_all_views();
+                    }
+                    BgResult::UpdatesChecked { job_gen, outcome } => {
+                        if job_gen != self.update_gen {
+                            continue;
+                        }
+                        use freefall_ui_core::settings::update_check::Outcome;
+                        self.settings.last_update_check_epoch_s = Some(now_epoch_ms() / 1000);
+                        let _ = save_settings(&self.settings);
+                        match outcome {
+                            Outcome::Available(offer) => {
+                                self.update_note = Some(format!("Orbit {} is ready to download.", offer.version));
+                                self.available_update = Some(offer);
+                            }
+                            Outcome::Downloaded(offer) => {
+                                self.update_note = Some(format!("Orbit {} downloaded and verified.", offer.version));
+                                self.available_update = Some(offer);
+                            }
+                            Outcome::UpToDate(v) => {
+                                self.update_note = Some(format!("You are up to date (Orbit {v})."));
+                                self.available_update = None;
+                            }
+                            Outcome::NoKey { message, .. }
+                            | Outcome::NoBuild(message)
+                            | Outcome::Failed { message, .. } => {
+                                self.update_note = Some(message);
+                            }
+                        }
+                        self.push_popover_state();
+                    }
+                    BgResult::UpdateDownloaded { job_gen, version, res } => {
+                        if job_gen != self.update_gen {
+                            continue;
+                        }
+                        match res {
+                            Ok(msi) => {
+                                self.update_note = Some(format!("Installing Orbit {version}…"));
+                                self.push_popover_state();
+                                if let Err(e) = crate::update::launch_msi_install(&msi) {
+                                    self.last_error_diag = Some(e.clone());
+                                    self.update_note = Some(e);
+                                    self.push_popover_state();
+                                } else {
+                                    self.close_active_session();
+                                    self.overlay.stop();
+                                    self.brain.stop();
+                                    let _ = self.bg_tx.send(BgJob::Shutdown);
+                                    unsafe { PostQuitMessage(0) };
+                                }
+                            }
+                            Err(e) => {
+                                self.last_error_diag = Some(e.clone());
+                                self.update_note = Some(e);
+                                self.push_popover_state();
+                            }
+                        }
+                    }
+                    BgResult::BrainPollFinished {
+                        job_gen,
+                        ready,
+                        log_path,
+                        bundled,
+                        port,
+                        provider,
+                    } => {
+                        if job_gen != self.brain_gen {
+                            continue;
+                        }
+                        if ready {
+                            self.brain.mark_ready_child();
+                            self.brain_note = None;
+                            self.connect_session_worker();
+                        } else {
+                            let reason = self.brain.explain_timeout_or_exit(&log_path, bundled, port, &provider);
+                            let clean = brain_launch::redact(&reason, &[]);
+                            self.conn = ConnState::Unreachable;
+                            self.last_error_diag = Some(clean.clone());
+                            self.brain_note = Some(clean);
+                            self.brain.stop();
+                            self.push_all_views();
+                        }
+                    }
+                }
+            }
+        }
+
         fn process_ui_events(&mut self) {
-            let drained: Vec<UiEvent> = self.ui_events_rx.try_iter().collect();
-            for ev in drained {
+            let drained: Vec<(u64, UiEvent)> = self.ui_events_rx.try_iter().collect();
+            for (ev_gen, ev) in drained {
+                if ev_gen != self.session_gen {
+                    continue;
+                }
                 match ev {
                     UiEvent::Connected(created) => {
                         self.conn = ConnState::Connected;
@@ -1593,8 +2325,7 @@ mod win_app {
                             && self.settings.voice_engine == SpeechEngineKind::System
                             && self.talk_hold.phase != TalkPhase::Listening
                         {
-                            let v = (!self.settings.voice_name.is_empty())
-                                .then_some(self.settings.voice_name.as_str());
+                            let v = (!self.settings.voice_name.is_empty()).then_some(self.settings.voice_name.as_str());
                             self.tts.speak(&text, v, self.settings.voice_rate);
                         }
                         self.answer = Some(text);
@@ -1615,11 +2346,8 @@ mod win_app {
                     UiEvent::TaskUpdated(t) => {
                         let task_id = t.task_id.to_string().trim_matches('"').to_string();
                         let notes = t.notes.as_ref().and_then(|v| {
-                            v.as_array().map(|a| {
-                                a.iter()
-                                    .filter_map(|x| x.as_str().map(str::to_string))
-                                    .collect()
-                            })
+                            v.as_array()
+                                .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
                         });
                         let mode = self.effective_mode().as_wire().to_string();
                         let mut id_counter = now_epoch_ms();
@@ -1668,16 +2396,11 @@ mod win_app {
                     }
                     UiEvent::CommandResults(res) => {
                         for r in res.results {
-                            if let Some((i, j)) = task_book::step_index(
-                                &r.cmd_id,
-                                self.brain_session_id.as_deref(),
-                                &self.tasks,
-                            ) {
-                                self.tasks[i].steps[j].status = if r.ok {
-                                    StepStatus::Done
-                                } else {
-                                    StepStatus::Failed
-                                };
+                            if let Some((i, j)) =
+                                task_book::step_index(&r.cmd_id, self.brain_session_id.as_deref(), &self.tasks)
+                            {
+                                self.tasks[i].steps[j].status =
+                                    if r.ok { StepStatus::Done } else { StepStatus::Failed };
                                 self.tasks[i].steps[j].ok = r.ok;
                             }
                         }
@@ -1697,8 +2420,7 @@ mod win_app {
                         });
                         let now_s = self.app_started.elapsed().as_secs_f64();
                         let msg = format!("Orbit wants to {} in {} seconds", summary.to_ascii_lowercase(), secs);
-                        self.uia_notifier
-                            .announce(self.main_hwnd.0 as isize, &msg, now_s, true);
+                        self.uia_notifier.announce(self.main_hwnd.0 as isize, &msg, now_s, true);
                     }
                     UiEvent::Draw {
                         cmd_id,
@@ -1707,18 +2429,13 @@ mod win_app {
                         element,
                     } => {
                         let now_s = self.app_started.elapsed().as_secs_f64();
-                        match self.draw_ctrl.handle_command(
-                            &cmd_id,
-                            &line,
-                            mapping,
-                            element.as_deref(),
-                            now_s,
-                            None,
-                        ) {
+                        match self
+                            .draw_ctrl
+                            .handle_command(&cmd_id, &line, mapping, element.as_deref(), now_s, None)
+                        {
                             DrawOutcome::Updated { trace_points } => {
-                                self.overlay.send(OverlayCommand::UpdateDrawBoard(
-                                    self.draw_ctrl.board.clone(),
-                                ));
+                                self.overlay
+                                    .send(OverlayCommand::UpdateDrawBoard(self.draw_ctrl.board.clone()));
                                 if let Some((pts, _dur)) = trace_points
                                     && let Some(first) = pts.first()
                                 {
@@ -1845,69 +2562,11 @@ mod win_app {
             }
 
             // 3. Drain global hotkeys, Esc twice, Talk down/up, Open command box, liveness.
-            let hk_events = self
-                .hotkeys
-                .as_ref()
-                .map(HotkeyController::drain)
-                .unwrap_or_default();
+            let hk_events = self.hotkeys.as_ref().map(HotkeyController::drain).unwrap_or_default();
             for hev in hk_events {
                 match hev {
-                    HotkeyEvent::TalkDown => {
-                        self.audio_render.handle.stop_now();
-                        self.tts.stop_now();
-                        if self.talk_hold.on_talk_down() == TalkAction::StartMic {
-                            if self.session.is_none() && self.disclosure_accepted() {
-                                self.ensure_session_connected();
-                            }
-                            if let Some(s) = self.session.as_ref() {
-                                let mut pt = windows::Win32::Foundation::POINT::default();
-                                let _ = unsafe {
-                                    windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt)
-                                };
-                                s.send(UiCommand::TalkDown {
-                                    pointer: freefall_client_core::protocol::Point {
-                                        x: pt.x as f64,
-                                        y: pt.y as f64,
-                                    },
-                                });
-                            }
-                            self.overlay.send(OverlayCommand::SetState {
-                                state: BuddyState::Listening,
-                                detail: Some("Listening".into()),
-                            });
-                            if self.mic_capture.is_none() {
-                                match MicCaptureHandle::start(self.settings.mic_device_id.clone()) {
-                                    Ok(h) => self.mic_capture = Some(h),
-                                    Err(e) => self.brain_note = Some(e),
-                                }
-                            }
-                            self.push_popover_state();
-                        }
-                    }
-                    HotkeyEvent::TalkUp(ptr) => {
-                        if let Some(mut mic) = self.mic_capture.take() {
-                            mic.stop();
-                        }
-                        if let TalkAction::FlushAndSendAudioEnd { pointer } =
-                            self.talk_hold.on_talk_up(freefall_ui_core::flight::Point::new(ptr.x, ptr.y))
-                        {
-                            self.overlay.send(OverlayCommand::SetMicLevel(0.0));
-                            self.overlay.send(OverlayCommand::SetState {
-                                state: BuddyState::Thinking,
-                                detail: Some("Thinking".into()),
-                            });
-                            if let Some(s) = self.session.as_ref() {
-                                s.send(UiCommand::AudioEnd);
-                                s.send(UiCommand::TalkUp {
-                                    pointer: freefall_client_core::protocol::Point {
-                                        x: pointer.x,
-                                        y: pointer.y,
-                                    },
-                                });
-                            }
-                            self.push_popover_state();
-                        }
-                    }
+                    HotkeyEvent::TalkDown => self.begin_talk(),
+                    HotkeyEvent::TalkUp(ptr) => self.finish_talk(ptr),
                     HotkeyEvent::OpenCommandBox => {
                         self.open_popover();
                     }
@@ -2025,16 +2684,10 @@ mod win_app {
                     self.settings.last_update_check_epoch_s,
                     now_s,
                 ) {
-                    if let freefall_ui_core::settings::update_check::Outcome::Available(offer) =
-                        crate::update::check_for_updates(crate::diag::APP_VERSION)
-                    {
-                        self.update_note =
-                            Some(format!("Orbit {} is available.", offer.version));
-                        self.available_update = Some(offer);
-                        self.push_popover_state();
-                    }
-                    self.settings.last_update_check_epoch_s = Some(now_s);
-                    let _ = save_settings(&self.settings);
+                    self.update_gen = self.update_gen.wrapping_add(1);
+                    let _ = self.bg_tx.send(BgJob::CheckUpdates {
+                        job_gen: self.update_gen,
+                    });
                 }
             }
             // 4. UIPI elevated foreground notice (non-intrusive banner).
@@ -2118,7 +2771,7 @@ mod win_app {
             }
         };
 
-        let mut cfg = ClientConfig::new("freefall-windows/0.2");
+        let mut cfg = ClientConfig::new("orbit-windows/0.3.0");
         cfg.mode = mode;
         cfg.scope = scope.clone();
         cfg.drive_consent = drive_consent;
@@ -2144,10 +2797,7 @@ mod win_app {
         let mut client = Client::new(cfg, transport, backends);
         client.set_ui_sink(Box::new(sink));
         client.set_user_monitor(Box::new(move || {
-            user_queue
-                .lock()
-                .map(|mut q| q.drain(..).collect())
-                .unwrap_or_default()
+            user_queue.lock().map(|mut q| q.drain(..).collect()).unwrap_or_default()
         }));
         if let Err(e) = client.start(std::time::Duration::from_secs(5)) {
             client.log.push(e);
@@ -2223,11 +2873,7 @@ mod win_app {
         }
 
         power::register_session_notifications(main_hwnd);
-        let state = Rc::new(RefCell::new(AppController::new(
-            main_hwnd,
-            settings.clone(),
-            fake_mode,
-        )));
+        let state = Rc::new(RefCell::new(AppController::new(main_hwnd, settings.clone(), fake_mode)));
         let raw_ptr = Rc::into_raw(state.clone());
         unsafe {
             SetWindowLongPtrW(main_hwnd, GWLP_USERDATA, raw_ptr as isize);
@@ -2267,12 +2913,7 @@ mod win_app {
         0
     }
 
-    unsafe extern "system" fn main_wndproc(
-        hwnd: HWND,
-        msg: u32,
-        wparam: WPARAM,
-        lparam: LPARAM,
-    ) -> LRESULT {
+    unsafe extern "system" fn main_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         unsafe {
             let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const RefCell<AppController>;
             if !ptr.is_null() {
@@ -2290,13 +2931,17 @@ mod win_app {
                             let ev = (lparam.0 & 0xFFFF) as u32;
                             if ev == NIN_SELECT || ev == windows::Win32::UI::WindowsAndMessaging::WM_LBUTTONUP {
                                 st.toggle_popover();
-                            } else if ev == WM_RBUTTONUP || ev == windows::Win32::UI::WindowsAndMessaging::WM_CONTEXTMENU {
+                            } else if ev == WM_RBUTTONUP
+                                || ev == windows::Win32::UI::WindowsAndMessaging::WM_CONTEXTMENU
+                            {
                                 if let Some(cmd) = st.tray.as_ref().and_then(|t| t.show_context_menu()) {
                                     match cmd {
                                         MENU_OPEN => st.open_popover(),
                                         MENU_SETTINGS => st.open_chrome_window(ChromeKind::Settings, None),
                                         MENU_HISTORY => st.open_chrome_window(ChromeKind::History, None),
-                                        MENU_UPDATE => st.open_chrome_window(ChromeKind::Settings, Some("about".into())),
+                                        MENU_UPDATE => {
+                                            st.open_chrome_window(ChromeKind::Settings, Some("about".into()))
+                                        }
                                         MENU_QUIT => {
                                             st.audio_render.stop();
                                             st.tts.stop();
@@ -2306,11 +2951,13 @@ mod win_app {
                                             if let Some(mut hk) = st.hotkeys.take() {
                                                 hk.stop();
                                             }
-                                            if let Some(mut s) = st.session.take() {
-                                                s.close();
-                                            }
+                                            st.close_active_session();
                                             st.overlay.stop();
                                             st.brain.stop();
+                                            let _ = st.bg_tx.send(BgJob::Shutdown);
+                                            if let Some(h) = st.bg_thread.take() {
+                                                let _ = h.join();
+                                            }
                                             PostQuitMessage(0);
                                         }
                                         _ => {}
@@ -2338,6 +2985,10 @@ mod win_app {
                         }
                         WM_SESSION_EVENT => {
                             st.process_ui_events();
+                            return LRESULT(0);
+                        }
+                        WM_BG_RESULT => {
+                            st.process_bg_results();
                             return LRESULT(0);
                         }
                         WM_TIMER if wparam.0 == TIMER_MAINTENANCE_ID => {
@@ -2392,4 +3043,50 @@ pub use win_app::run_app;
 pub fn run_app(_start_background: bool, _fake_mode: bool) -> i32 {
     eprintln!("Orbit desktop app runs on Windows only.");
     1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use freefall_ui_core::disclosure::CaptureMode;
+    use freefall_ui_core::settings::key_check::ApiState;
+    use freefall_ui_core::theme::buddy::Speed;
+
+    #[test]
+    fn private_mode_gate_fails_closed_when_empty() {
+        let err = resolve_capture_target_gate(CaptureMode::App, "   ").unwrap_err();
+        assert!(err.contains("Private mode"));
+        assert_eq!(
+            resolve_capture_target_gate(CaptureMode::App, "notepad"),
+            Ok(Some("notepad"))
+        );
+        assert_eq!(resolve_capture_target_gate(CaptureMode::Screen, ""), Ok(None));
+    }
+
+    #[test]
+    fn invalid_key_is_never_accepted_even_with_force() {
+        assert!(!should_accept_key_save(ApiState::InvalidKey, false));
+        assert!(!should_accept_key_save(ApiState::InvalidKey, true));
+        assert!(!should_accept_key_save(ApiState::AccessDenied, true));
+        assert!(!should_accept_key_save(ApiState::ModelUnavailable, true));
+        assert!(!should_accept_key_save(ApiState::Offline, false));
+        assert!(should_accept_key_save(ApiState::Offline, true));
+        assert!(should_accept_key_save(ApiState::Ready, false));
+        assert!(should_accept_key_save(ApiState::Authenticated, false));
+    }
+
+    #[test]
+    fn numeric_and_named_speed_patches_sync_cleanly() {
+        let mut s = Settings::default();
+        let num_patch = serde_json::json!({ "speed": 0.9 });
+        let out = apply_speed_fields(num_patch.as_object().unwrap(), &mut s);
+        assert_eq!(out, Some(Speed::Fast));
+        assert!((s.speed - 0.9).abs() < 1e-9);
+        assert_eq!(s.cursor_speed, Speed::Fast);
+
+        let named_patch = serde_json::json!({ "cursor_speed": "slow" });
+        let out2 = apply_speed_fields(named_patch.as_object().unwrap(), &mut s);
+        assert_eq!(out2, Some(Speed::Slow));
+        assert_eq!(s.cursor_speed, Speed::Slow);
+    }
 }

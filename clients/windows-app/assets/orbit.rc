@@ -1,2 +1,28 @@
-// Windows application icon resource for Orbit.exe (compiled via windres/rc.exe).
+// Windows application icon and VersionInfo resource for Orbit.exe (Traya Yukti Core).
 1 ICON "orbit.ico"
+
+1 VERSIONINFO
+FILEVERSION     0,3,0,0
+PRODUCTVERSION  0,3,0,0
+FILEOS          0x40004L
+FILETYPE        0x1L
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName",      "Traya Yukti Core"
+      VALUE "FileDescription",  "Orbit - Desktop Voice and Screen Assistant"
+      VALUE "FileVersion",      "0.3.0"
+      VALUE "InternalName",     "Orbit"
+      VALUE "LegalCopyright",   "Copyright (c) Traya Yukti Core. MIT License."
+      VALUE "OriginalFilename", "Orbit.exe"
+      VALUE "ProductName",      "Orbit"
+      VALUE "ProductVersion",   "0.3.0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 0x04B0
+  END
+END

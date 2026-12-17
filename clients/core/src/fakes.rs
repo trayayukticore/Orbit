@@ -252,10 +252,7 @@ impl FakeCaptureStream {
                 windows: owner.map(|_| 1),
             });
         }
-        Self {
-            frames,
-            started: false,
-        }
+        Self { frames, started: false }
     }
 }
 

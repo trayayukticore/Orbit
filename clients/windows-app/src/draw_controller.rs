@@ -7,8 +7,8 @@ use std::collections::HashMap;
 use freefall_client_core::plan::Mapping;
 use freefall_client_core::protocol::{AxElement, DrawEvent, DrawEventBy, DrawEventKind};
 use freefall_ui_core::draw::{
-    DisplayRect, DrawBoard, DrawCommand, DrawItem, DrawParseResult, DrawPlacement, DrawShape,
-    DrawSpec, DrawTiming, Rect, ShotMapping, limits, parse_draw_line, place_draw, polyline_duration,
+    DisplayRect, DrawBoard, DrawCommand, DrawItem, DrawParseResult, DrawPlacement, DrawShape, DrawSpec, DrawTiming,
+    Rect, ShotMapping, limits, parse_draw_line, place_draw, polyline_duration,
 };
 use freefall_ui_core::flight::Point;
 
@@ -21,9 +21,7 @@ pub struct BoundTarget {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum DrawOutcome {
-    Updated {
-        trace_points: Option<(Vec<Point>, f64)>,
-    },
+    Updated { trace_points: Option<(Vec<Point>, f64)> },
     Rejected(String),
 }
 
@@ -69,9 +67,7 @@ impl DrawController {
         if let Some(el) = element
             && is_secure_element(el)
         {
-            return DrawOutcome::Rejected(
-                "draw_secure_field: Orbit never draws over password fields".into(),
-            );
+            return DrawOutcome::Rejected("draw_secure_field: Orbit never draws over password fields".into());
         }
 
         let shot_mapping = mapping.map(|m| ShotMapping {
@@ -238,8 +234,7 @@ impl DrawController {
         }
         self.last_element_poll_s = now_s;
         self.board.expire(now_s);
-        let live_ids: std::collections::HashSet<&str> =
-            self.board.items.iter().map(|i| i.id.as_str()).collect();
+        let live_ids: std::collections::HashSet<&str> = self.board.items.iter().map(|i| i.id.as_str()).collect();
         self.bound.retain(|id, _| live_ids.contains(id.as_str()));
 
         let mut moved_ids = Vec::new();
@@ -286,9 +281,7 @@ fn shift_placement(p: &mut DrawPlacement, dx: f64, dy: f64) {
 fn is_secure_element(e: &AxElement) -> bool {
     e.role.eq_ignore_ascii_case("secure-field")
         || e.role.eq_ignore_ascii_case("password")
-        || e.title
-            .as_deref()
-            .is_some_and(|t| t.eq_ignore_ascii_case("password"))
+        || e.title.as_deref().is_some_and(|t| t.eq_ignore_ascii_case("password"))
 }
 
 #[cfg(test)]

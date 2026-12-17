@@ -4,8 +4,9 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use freefall_ui_core::settings::brain_launch;
 #[cfg(windows)]
-use freefall_ui_core::settings::key_check::{self, Verdict};
+use freefall_ui_core::settings::key_check::{self, ApiDiagnostic, ApiState, Verdict};
 
 pub const CRED_PREFIX: &str = "Orbit/";
 pub const MAX_SECRET_BYTES: usize = 2560;
@@ -32,28 +33,102 @@ pub fn local_app_dir() -> PathBuf {
     std::env::temp_dir().join("Orbit")
 }
 
+pub fn parse_models_response(provider: &str, body: &str) -> Vec<String> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(body) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    if let Some(arr) = v.get("data").and_then(|d| d.as_array()) {
+        for item in arr {
+            if let Some(id) = item.get("id").and_then(|x| x.as_str()) {
+                out.push(id.to_string());
+            }
+        }
+    }
+    if let Some(arr) = v.get("models").and_then(|m| m.as_array()) {
+        for item in arr {
+            if let Some(name) = item.get("name").and_then(|x| x.as_str()) {
+                let clean = if provider.eq_ignore_ascii_case("Gemini") {
+                    name.strip_prefix("models/").unwrap_or(name)
+                } else {
+                    name
+                };
+                out.push(clean.to_string());
+            }
+        }
+    }
+    out
+}
+
+pub fn check_model_in_list(model: &str, listed: &[String]) -> Option<bool> {
+    let m = model.trim();
+    if m.is_empty() || listed.is_empty() {
+        return None;
+    }
+    Some(
+        listed
+            .iter()
+            .any(|cand| cand.eq_ignore_ascii_case(m) || cand.trim_end_matches(":latest").eq_ignore_ascii_case(m)),
+    )
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedEndpoint {
+    pub https: bool,
+    pub host: String,
+    pub port: u16,
+    pub base_path: String,
+}
+
+pub fn parse_http_endpoint(raw: &str, default_port: u16) -> Option<ParsedEndpoint> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let (https, rest) = if let Some(r) = trimmed.strip_prefix("https://") {
+        (true, r)
+    } else {
+        (false, trimmed.strip_prefix("http://")?)
+    };
+    let (host_port, path) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], &rest[idx..]),
+        None => (rest, ""),
+    };
+    if host_port.is_empty() {
+        return None;
+    }
+    let (host, port) = if let Some(colon) = host_port.rfind(':') {
+        let p = host_port[colon + 1..].parse::<u16>().ok()?;
+        (&host_port[..colon], p)
+    } else {
+        (host_port, if https { 443 } else { default_port })
+    };
+    Some(ParsedEndpoint {
+        https,
+        host: host.to_string(),
+        port,
+        base_path: path.to_string(),
+    })
+}
+
 #[cfg(windows)]
 mod imp {
     use super::*;
     use std::ffi::c_void;
-    use windows::Win32::Foundation::{CloseHandle, ERROR_NOT_FOUND, HANDLE, HLOCAL, LocalFree};
+    use windows::Win32::Foundation::{CloseHandle, ERROR_NOT_FOUND, GetLastError, HANDLE, HLOCAL, LocalFree};
     use windows::Win32::Networking::WinHttp::{
-        WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE, WinHttpCloseHandle, WinHttpConnect,
-        WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReceiveResponse,
-        WinHttpSendRequest, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
+        WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
+        WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData,
+        WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetTimeouts,
     };
     use windows::Win32::Security::Authorization::{
-        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
-        SE_FILE_OBJECT, SetNamedSecurityInfoW,
+        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1, SE_FILE_OBJECT,
+        SetNamedSecurityInfoW,
     };
     use windows::Win32::Security::Credentials::{
-        CRED_MAX_CREDENTIAL_BLOB_SIZE, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW,
-        CredDeleteW, CredFree, CredReadW, CredWriteW,
+        CRED_MAX_CREDENTIAL_BLOB_SIZE, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW,
+        CredFree, CredReadW, CredWriteW,
     };
     use windows::Win32::Security::{
-        DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetTokenInformation,
-        PSECURITY_DESCRIPTOR, PROTECTED_DACL_SECURITY_INFORMATION, TOKEN_QUERY, TOKEN_USER,
-        TokenUser, ACL,
+        ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetTokenInformation,
+        PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, TOKEN_QUERY, TOKEN_USER, TokenUser,
     };
     use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
     use windows::core::{BOOL, HSTRING, PCWSTR, PWSTR};
@@ -172,8 +247,7 @@ mod imp {
             res.map_err(|e| format!("GetTokenInformation: {e}"))?;
             let tu = &*(buf.as_ptr() as *const TOKEN_USER);
             let mut sid_pwstr = PWSTR::null();
-            ConvertSidToStringSidW(tu.User.Sid, &mut sid_pwstr)
-                .map_err(|e| format!("ConvertSidToStringSidW: {e}"))?;
+            ConvertSidToStringSidW(tu.User.Sid, &mut sid_pwstr).map_err(|e| format!("ConvertSidToStringSidW: {e}"))?;
             let sid_str = sid_pwstr.to_string().unwrap_or_default();
             let _ = LocalFree(Some(HLOCAL(sid_pwstr.0 as *mut c_void)));
             Ok(sid_str)
@@ -181,8 +255,7 @@ mod imp {
     }
 
     pub fn ensure_private_dir(dir: &Path) -> Result<(), String> {
-        std::fs::create_dir_all(dir)
-            .map_err(|e| format!("create dir {}: {e}", dir.display()))?;
+        std::fs::create_dir_all(dir).map_err(|e| format!("create dir {}: {e}", dir.display()))?;
         let sid = current_user_sid_string()?;
         let sddl = format!("D:P(A;OICI;FA;;;{sid})");
         let sddl_w = wide_z(&sddl);
@@ -228,16 +301,109 @@ mod imp {
     }
 
     pub fn check_api_key_http(provider: &str, key: &str) -> Verdict {
+        let (diag, _) = validate_provider_http(provider, "", key, "http://127.0.0.1:11434/v1");
+        match diag.state {
+            ApiState::Ready | ApiState::Authenticated | ApiState::ModelAvailable | ApiState::UnsupportedCapability => {
+                Verdict::Valid
+            }
+            ApiState::RateLimited | ApiState::QuotaExceeded => Verdict::Limited,
+            ApiState::InvalidKey | ApiState::AccessDenied => Verdict::Refused,
+            _ => Verdict::Unreachable,
+        }
+    }
+
+    pub fn validate_provider_http(
+        provider: &str,
+        model: &str,
+        key: &str,
+        local_endpoint: &str,
+    ) -> (ApiDiagnostic, Vec<String>) {
+        let info = brain_launch::provider(provider);
+        let caps = brain_launch::capabilities(info.name, model);
+        if info.scripted() {
+            return (
+                ApiDiagnostic {
+                    state: ApiState::Ready,
+                    title: "Demo mode ready".into(),
+                    detail: "Offline scripted fixture active; no network or API key used.".into(),
+                    recommendation: String::new(),
+                    http_status: None,
+                },
+                vec!["demo".into()],
+            );
+        }
+        if info.vendor == "chatgpt" {
+            return (
+                ApiDiagnostic {
+                    state: ApiState::Authenticated,
+                    title: "ChatGPT Codex CLI plan selected".into(),
+                    detail: "Uses your local `codex login` session without storing a separate API key.".into(),
+                    recommendation: String::new(),
+                    http_status: None,
+                },
+                vec![info.default_model.into()],
+            );
+        }
+
+        let is_local = matches!(info.vendor, "ollama" | "lmstudio" | "openai-compatible");
+        if is_local {
+            let def_port = if info.vendor == "lmstudio" { 1234 } else { 11434 };
+            let ep = parse_http_endpoint(local_endpoint, def_port).unwrap_or(ParsedEndpoint {
+                https: false,
+                host: "127.0.0.1".into(),
+                port: def_port,
+                base_path: if info.vendor == "ollama" {
+                    String::new()
+                } else {
+                    "/v1".into()
+                },
+            });
+            let probe_path = if info.vendor == "ollama" && ep.base_path != "/v1" {
+                format!("{}/api/tags", ep.base_path)
+            } else if ep.base_path.ends_with("/v1") {
+                format!("{}/models", ep.base_path)
+            } else {
+                format!("{}/v1/models", ep.base_path)
+            };
+            let k = key.trim();
+            let header = if k.is_empty() {
+                String::new()
+            } else {
+                format!("Authorization: Bearer {k}\r\n")
+            };
+            return match winhttp_get_full(ep.https, &ep.host, ep.port, &probe_path, &header) {
+                Ok((status, body)) => {
+                    let models = parse_models_response(info.name, &body);
+                    let found = if (200..=299).contains(&status) {
+                        check_model_in_list(model, &models)
+                    } else {
+                        None
+                    };
+                    let diag = key_check::classify(Some(status), None, &body, found, caps.image_understanding);
+                    (diag, models)
+                }
+                Err(err_code) => (
+                    key_check::classify(None, Some(err_code), "", None, caps.image_understanding),
+                    Vec::new(),
+                ),
+            };
+        }
+
         let k = key.trim();
         if k.is_empty() {
-            return Verdict::Unreachable;
+            return (
+                ApiDiagnostic {
+                    state: ApiState::NotConfigured,
+                    title: "API key not configured".into(),
+                    detail: format!("No key provided for {}.", info.name),
+                    recommendation: info.key_hint.into(),
+                    http_status: None,
+                },
+                Vec::new(),
+            );
         }
-        let (host, path, header) = match provider {
-            "OpenAI" => (
-                "api.openai.com",
-                "/v1/models",
-                format!("Authorization: Bearer {k}\r\n"),
-            ),
+        let (host, path, header) = match info.name {
+            "OpenAI" => ("api.openai.com", "/v1/models", format!("Authorization: Bearer {k}\r\n")),
             "Anthropic" => (
                 "api.anthropic.com",
                 "/v1/models",
@@ -248,29 +414,40 @@ mod imp {
                 "/v1beta/models",
                 format!("x-goog-api-key: {k}\r\n"),
             ),
-            "OpenRouter" => (
-                "openrouter.ai",
-                "/api/v1/key",
-                format!("Authorization: Bearer {k}\r\n"),
-            ),
-            "DeepSeek" => (
-                "api.deepseek.com",
-                "/models",
-                format!("Authorization: Bearer {k}\r\n"),
-            ),
-            _ => return Verdict::Unreachable,
+            "OpenRouter" => ("openrouter.ai", "/api/v1/key", format!("Authorization: Bearer {k}\r\n")),
+            "DeepSeek" => ("api.deepseek.com", "/models", format!("Authorization: Bearer {k}\r\n")),
+            _ => {
+                return (
+                    key_check::classify(None, None, "", None, caps.image_understanding),
+                    Vec::new(),
+                );
+            }
         };
-        let status = winhttp_get_status(host, path, &header);
-        key_check::verdict(status)
+        match winhttp_get_full(true, host, 443, path, &header) {
+            Ok((status, body)) => {
+                let models = parse_models_response(info.name, &body);
+                let found = if (200..=299).contains(&status) {
+                    check_model_in_list(model, &models)
+                } else {
+                    None
+                };
+                let diag = key_check::classify(Some(status), None, &body, found, caps.image_understanding);
+                (diag, models)
+            }
+            Err(err_code) => (
+                key_check::classify(None, Some(err_code), "", None, caps.image_understanding),
+                Vec::new(),
+            ),
+        }
     }
 
-    fn winhttp_get_status(host: &str, path: &str, headers: &str) -> Option<u16> {
-        let agent = HSTRING::from("Orbit/0.2");
+    fn winhttp_get_full(https: bool, host: &str, port: u16, path: &str, headers: &str) -> Result<(u16, String), u32> {
+        let agent = HSTRING::from("Orbit/0.3");
         let host_h = HSTRING::from(host);
         let method_h = HSTRING::from("GET");
         let path_h = HSTRING::from(path);
         let headers_w: Vec<u16> = headers.encode_utf16().collect();
-        // SAFETY: WinHTTP handles opened and closed cleanly within this scope.
+        // SAFETY: WinHTTP session/connect/request handles are bounded by timeouts and closed on every path.
         unsafe {
             let session = WinHttpOpen(
                 &agent,
@@ -280,13 +457,20 @@ mod imp {
                 0,
             );
             if session.is_null() {
-                return None;
+                return Err(GetLastError().0);
             }
-            let conn = WinHttpConnect(session, &host_h, 443, 0);
+            let _ = WinHttpSetTimeouts(session, 3000, 4000, 5000, 6000);
+            let conn = WinHttpConnect(session, &host_h, port, 0);
             if conn.is_null() {
+                let e = GetLastError().0;
                 let _ = WinHttpCloseHandle(session);
-                return None;
+                return Err(e);
             }
+            let flags = if https {
+                WINHTTP_FLAG_SECURE
+            } else {
+                windows::Win32::Networking::WinHttp::WINHTTP_OPEN_REQUEST_FLAGS(0)
+            };
             let req = WinHttpOpenRequest(
                 conn,
                 &method_h,
@@ -294,16 +478,25 @@ mod imp {
                 PCWSTR::null(),
                 PCWSTR::null(),
                 std::ptr::null(),
-                WINHTTP_FLAG_SECURE,
+                flags,
             );
-            let mut status_code: u16 = 0;
-            let ok = if !req.is_null()
-                && WinHttpSendRequest(req, Some(&headers_w), None, 0, 0, 0).is_ok()
-                && WinHttpReceiveResponse(req, std::ptr::null_mut()).is_ok()
-            {
+            if req.is_null() {
+                let e = GetLastError().0;
+                let _ = WinHttpCloseHandle(conn);
+                let _ = WinHttpCloseHandle(session);
+                return Err(e);
+            }
+            let opt_headers = if headers_w.is_empty() {
+                None
+            } else {
+                Some(headers_w.as_slice())
+            };
+            let sent = WinHttpSendRequest(req, opt_headers, None, 0, 0, 0).is_ok()
+                && WinHttpReceiveResponse(req, std::ptr::null_mut()).is_ok();
+            let res = if sent {
                 let mut code: u32 = 0;
                 let mut size = size_of::<u32>() as u32;
-                WinHttpQueryHeaders(
+                if WinHttpQueryHeaders(
                     req,
                     WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                     PCWSTR::null(),
@@ -312,19 +505,33 @@ mod imp {
                     std::ptr::null_mut(),
                 )
                 .is_ok()
-                .then(|| {
-                    status_code = code as u16;
-                })
-                .is_some()
+                {
+                    let mut body_bytes = Vec::new();
+                    let mut chunk = [0u8; 4096];
+                    loop {
+                        let mut read: u32 = 0;
+                        if WinHttpReadData(req, chunk.as_mut_ptr() as *mut c_void, chunk.len() as u32, &mut read)
+                            .is_err()
+                            || read == 0
+                        {
+                            break;
+                        }
+                        body_bytes.extend_from_slice(&chunk[..read as usize]);
+                        if body_bytes.len() >= 65_536 {
+                            break;
+                        }
+                    }
+                    Ok((code as u16, String::from_utf8_lossy(&body_bytes).into_owned()))
+                } else {
+                    Err(GetLastError().0)
+                }
             } else {
-                false
+                Err(GetLastError().0)
             };
-            if !req.is_null() {
-                let _ = WinHttpCloseHandle(req);
-            }
+            let _ = WinHttpCloseHandle(req);
             let _ = WinHttpCloseHandle(conn);
             let _ = WinHttpCloseHandle(session);
-            ok.then_some(status_code)
+            res
         }
     }
 }
@@ -353,17 +560,25 @@ mod imp {
     pub fn ensure_private_dir(dir: &Path) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|e| format!("create dir: {e}"))
     }
-    pub fn check_api_key_http(
-        _provider: &str,
-        _key: &str,
-    ) -> freefall_ui_core::settings::key_check::Verdict {
+    pub fn check_api_key_http(_provider: &str, _key: &str) -> freefall_ui_core::settings::key_check::Verdict {
         freefall_ui_core::settings::key_check::Verdict::Unreachable
+    }
+    pub fn validate_provider_http(
+        _provider: &str,
+        _model: &str,
+        _key: &str,
+        _local_endpoint: &str,
+    ) -> (freefall_ui_core::settings::key_check::ApiDiagnostic, Vec<String>) {
+        (
+            freefall_ui_core::settings::key_check::classify(None, None, "", None, true),
+            Vec::new(),
+        )
     }
 }
 
 pub use imp::{
-    check_api_key_http, delete_secret, ensure_private_dir, has_secret, keys_for, masked_suffix,
-    read_secret, write_secret,
+    check_api_key_http, delete_secret, ensure_private_dir, has_secret, keys_for, masked_suffix, read_secret,
+    validate_provider_http, write_secret,
 };
 
 #[cfg(all(test, windows))]

@@ -7,8 +7,7 @@ pub mod render;
 #[cfg(windows)]
 pub mod tts;
 
-pub const MIC_BLOCKED_MESSAGE: &str =
-    "Windows is blocking the microphone. Turn on Microphone access for desktop apps.";
+pub const MIC_BLOCKED_MESSAGE: &str = "Windows is blocking the microphone. Turn on Microphone access for desktop apps.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioDeviceInfo {
@@ -88,10 +87,8 @@ pub fn parse_wav_pcm(wav: &[u8]) -> Result<DecodedWav, String> {
     let samples_mono_24k = if sample_rate == freefall_ui_core::audio::TARGET_SAMPLE_RATE {
         mono_src
     } else {
-        let mut res = freefall_ui_core::audio::PolyphaseResampler::new(
-            sample_rate,
-            freefall_ui_core::audio::TARGET_SAMPLE_RATE,
-        );
+        let mut res =
+            freefall_ui_core::audio::PolyphaseResampler::new(sample_rate, freefall_ui_core::audio::TARGET_SAMPLE_RATE);
         res.process_i16(&mono_src)
     };
 

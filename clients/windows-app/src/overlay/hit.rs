@@ -239,12 +239,7 @@ pub fn layout_for_monitor(
                     .clamp(8.0 * s, (monitor.height as f32 - ph - 8.0 * s).max(8.0 * s));
                 let rect = RectF::new(px, py, pw, ph);
                 let stop_sz = 20.0 * s;
-                let stop_rect = RectF::new(
-                    px + pw - 3.0 * s - stop_sz,
-                    py + (ph - stop_sz) * 0.5,
-                    stop_sz,
-                    stop_sz,
-                );
+                let stop_rect = RectF::new(px + pw - 3.0 * s - stop_sz, py + (ph - stop_sz) * 0.5, stop_sz, stop_sz);
                 let hit = stop_rect.inset(-3.0 * s, -3.0 * s);
                 interactive_local.push(hit);
                 interactive_global.push(hit.offset(monitor.x as f32, monitor.y as f32));
@@ -308,9 +303,9 @@ impl IdlePacer {
         pointer: Point,
         state_dirty: bool,
     ) -> u32 {
-        let pointer_moved = self.last_pointer.is_none_or(|p| {
-            (p.x - pointer.x).abs() > 0.5 || (p.y - pointer.y).abs() > 0.5
-        });
+        let pointer_moved = self
+            .last_pointer
+            .is_none_or(|p| (p.x - pointer.x).abs() > 0.5 || (p.y - pointer.y).abs() > 0.5);
         self.last_pointer = Some(pointer);
 
         let animating = model.state != BuddyState::Idle
@@ -328,11 +323,7 @@ impl IdlePacer {
             16
         } else {
             self.idle_stable_frames = self.idle_stable_frames.saturating_add(1);
-            if self.idle_stable_frames >= 120 {
-                250
-            } else {
-                16
-            }
+            if self.idle_stable_frames >= 120 { 250 } else { 16 }
         }
     }
 }
@@ -388,7 +379,10 @@ mod tests {
         assert!(matches!(layout.pill, PillLayout::Confirm { .. }));
         assert_eq!(layout.interactive_global.len(), 1);
         let pill_global = layout.interactive_global[0];
-        assert!(pill_global.x < 0.0, "confirm pill global x must be on negative-x monitor");
+        assert!(
+            pill_global.x < 0.0,
+            "confirm pill global x must be on negative-x monitor"
+        );
 
         let mut hover = HoverTracker::default();
         let inside = Point::new(

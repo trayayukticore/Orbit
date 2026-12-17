@@ -205,8 +205,7 @@ impl ExtendedArbiter {
                 }
                 let min_travel = self.tolerance.min_travel_px();
                 if min_travel > 0.0
-                    && let (Some((_, Some(ax), Some(ay))), Some(bx), Some(by)) =
-                        (self.moves.first().copied(), e.x, e.y)
+                    && let (Some((_, Some(ax), Some(ay))), Some(bx), Some(by)) = (self.moves.first().copied(), e.x, e.y)
                 {
                     return if (bx - ax).hypot(by - ay) >= min_travel {
                         ArbiterDecision::Interrupt
@@ -320,7 +319,10 @@ mod tests {
 
         // Background mode always degrades to Standard.
         assert_eq!(PointerTolerance::Assistive.effective(true), PointerTolerance::Standard);
-        assert_eq!(PointerTolerance::Assistive.effective(false), PointerTolerance::Assistive);
+        assert_eq!(
+            PointerTolerance::Assistive.effective(false),
+            PointerTolerance::Assistive
+        );
     }
 
     #[test]

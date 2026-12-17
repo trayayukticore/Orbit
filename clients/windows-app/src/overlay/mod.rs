@@ -17,30 +17,18 @@ use freefall_ui_core::theme::buddy::Speed;
 
 #[derive(Debug, Clone)]
 pub enum OverlayCommand {
-    SetState {
-        state: BuddyState,
-        detail: Option<String>,
-    },
+    SetState { state: BuddyState, detail: Option<String> },
     SetMicLevel(f64),
     SetVisible(bool),
+    SetRobotMode(bool),
     SetFollowCursor(bool),
     SetSpeed(Speed),
     SetVisibleToModel(bool),
-    FlyTo {
-        target: Point,
-        speed: Speed,
-    },
+    FlyTo { target: Point, speed: Speed },
     RippleAt(Point),
-    Say {
-        text: String,
-        is_transcript: bool,
-    },
+    Say { text: String, is_transcript: bool },
     ClearBubble,
-    AskConfirm {
-        id: String,
-        summary: String,
-        total_s: f64,
-    },
+    AskConfirm { id: String, summary: String, total_s: f64 },
     ResolveConfirm,
     UpdateDrawBoard(DrawBoard),
     Shutdown,
@@ -143,9 +131,9 @@ impl UiaNotifier {
         {
             use windows::Win32::Foundation::HWND;
             use windows::Win32::UI::Accessibility::{
-                NotificationKind_ActionCompleted, NotificationKind_Other,
-                NotificationProcessing_ImportantMostRecent, NotificationProcessing_MostRecent,
-                UiaClientsAreListening, UiaHostProviderFromHwnd, UiaRaiseNotificationEvent,
+                NotificationKind_ActionCompleted, NotificationKind_Other, NotificationProcessing_ImportantMostRecent,
+                NotificationProcessing_MostRecent, UiaClientsAreListening, UiaHostProviderFromHwnd,
+                UiaRaiseNotificationEvent,
             };
             use windows::core::BSTR;
 

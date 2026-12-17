@@ -151,7 +151,12 @@ pub struct Rect {
 }
 
 impl Rect {
-    pub const ZERO: Self = Self { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
+    pub const ZERO: Self = Self {
+        x: 0.0,
+        y: 0.0,
+        w: 0.0,
+        h: 0.0,
+    };
 
     pub const fn new(x: f64, y: f64, w: f64, h: f64) -> Self {
         Self { x, y, w, h }
@@ -231,9 +236,7 @@ pub enum BuddyOutput {
 }
 
 pub fn polyline_length(pts: &[Point]) -> f64 {
-    pts.windows(2)
-        .map(|w| (w[1].x - w[0].x).hypot(w[1].y - w[0].y))
-        .sum()
+    pts.windows(2).map(|w| (w[1].x - w[0].x).hypot(w[1].y - w[0].y)).sum()
 }
 
 pub fn polyline_point(pts: &[Point], fraction: f64) -> Option<Point> {
@@ -266,6 +269,7 @@ pub struct BuddyModel {
     pub mic_level: f64,
     pub ink: Vec<LegacyInk>,
     pub visible: bool,
+    pub robot_mode: bool,
     pub follow_pointer: bool,
     pub reduce_motion: bool,
     pub speed: Speed,
@@ -310,6 +314,7 @@ impl BuddyModel {
             mic_level: 0.0,
             ink: Vec::new(),
             visible: true,
+            robot_mode: true,
             follow_pointer: true,
             reduce_motion: false,
             speed: Speed::Normal,
@@ -411,7 +416,11 @@ impl BuddyModel {
         let mut out = self.set_state(BuddyState::Waiting, Some("Waiting for you".into()), now_s);
         self.last_announce_s = now_s;
         out.push(BuddyOutput::Announce {
-            text: format!("Orbit wants to {} in {} seconds", summary.to_lowercase(), total_s as i64),
+            text: format!(
+                "Orbit wants to {} in {} seconds",
+                summary.to_lowercase(),
+                total_s as i64
+            ),
             high: true,
         });
         out
@@ -422,7 +431,15 @@ impl BuddyModel {
             return Vec::new();
         };
         let mut out = vec![BuddyOutput::ConfirmResolved { id: c.id, approved }];
-        out.extend(self.set_state(if approved { BuddyState::Working } else { BuddyState::Idle }, None, now_s));
+        out.extend(self.set_state(
+            if approved {
+                BuddyState::Working
+            } else {
+                BuddyState::Idle
+            },
+            None,
+            now_s,
+        ));
         out
     }
 
@@ -567,7 +584,9 @@ impl BuddyModel {
         }
 
         if !self.reduce_motion && self.flight.is_none() && t - self.last_state_change_s > 2.0 {
-            p.breath = (1.0 - (2.0 * std::f64::consts::PI * (t - self.last_state_change_s - 2.0) / buddy::BREATH_PERIOD).cos()) / 2.0;
+            p.breath = (1.0
+                - (2.0 * std::f64::consts::PI * (t - self.last_state_change_s - 2.0) / buddy::BREATH_PERIOD).cos())
+                / 2.0;
         } else {
             p.breath = 0.0;
         }

@@ -107,9 +107,7 @@ pub trait UiSink: Send {
 }
 
 /// Optional synchronous handler for draw-verb lines when `"draw"` capability is enabled.
-pub type DrawHandler = Box<
-    dyn FnMut(&WireCommand, Option<Mapping>, Option<AxElement>) -> Result<(), String> + Send,
->;
+pub type DrawHandler = Box<dyn FnMut(&WireCommand, Option<Mapping>, Option<AxElement>) -> Result<(), String> + Send>;
 
 /// Commands sent from the UI/tray/voice/hotkey layers into the session loop.
 #[derive(Debug, Clone, PartialEq)]
@@ -343,10 +341,8 @@ impl<T: Transport> Client<T> {
             return Ok(false);
         }
         if !self.guard.allow(captured.frame.owner, self.b.probe.as_ref()) {
-            self.log.push(format!(
-                "capture stopped: {}",
-                self.guard.tripped().unwrap_or("guard")
-            ));
+            self.log
+                .push(format!("capture stopped: {}", self.guard.tripped().unwrap_or("guard")));
             return Ok(false);
         }
         self.seq += 1;
@@ -502,8 +498,7 @@ impl<T: Transport> Client<T> {
         let Some(p) = self.pending_confirm.take() else {
             return Ok(false);
         };
-        self.log
-            .push(format!("confirm timed out (denied): {}", p.confirm_id));
+        self.log.push(format!("confirm timed out (denied): {}", p.confirm_id));
         self.send(
             ev::CONFIRM_REPLY,
             &ConfirmReply {
@@ -516,8 +511,7 @@ impl<T: Transport> Client<T> {
 
     fn deny_pending_confirm(&mut self, reason: &str) -> Result<(), String> {
         if let Some(p) = self.pending_confirm.take() {
-            self.log
-                .push(format!("confirm denied ({reason}): {}", p.confirm_id));
+            self.log.push(format!("confirm denied ({reason}): {}", p.confirm_id));
             self.send(
                 ev::CONFIRM_REPLY,
                 &ConfirmReply {
@@ -536,16 +530,12 @@ impl<T: Transport> Client<T> {
                 self.send_text_with_replay(&text, replay)?;
             }
             UiCommand::AudioChunk { ts, seq, pcm16 } => {
-                self.t
-                    .send_binary(media::encode(MediaKind::AudioIn, ts, seq, &pcm16))?;
+                self.t.send_binary(media::encode(MediaKind::AudioIn, ts, seq, &pcm16))?;
             }
             UiCommand::AudioEnd => {
                 self.send(ev::INPUT_AUDIO_END, &json!({}))?;
             }
-            UiCommand::SetMode {
-                mode,
-                drive_consent,
-            } => {
+            UiCommand::SetMode { mode, drive_consent } => {
                 self.cfg.mode = mode;
                 self.cfg.drive_consent = drive_consent;
             }
@@ -659,9 +649,7 @@ impl<T: Transport> Client<T> {
             }
             Some(Incoming::Closed) => {
                 let _ = self.deny_pending_confirm("closed");
-                self.emit_ui(UiEvent::Disconnected(Some(
-                    "brain closed the session".into(),
-                )));
+                self.emit_ui(UiEvent::Disconnected(Some("brain closed the session".into())));
                 return Err("brain closed the session".into());
             }
             Some(Incoming::Text(t)) => t,
@@ -686,13 +674,10 @@ impl<T: Transport> Client<T> {
             }
             BrainEvent::Say(s) => {
                 self.said.push(s.text.clone());
-                self.emit_ui(UiEvent::Say {
-                    text: s.text.clone(),
-                });
+                self.emit_ui(UiEvent::Say { text: s.text.clone() });
             }
             BrainEvent::Error(e) => {
-                self.log
-                    .push(format!("brain error {}: {}", e.code, e.message));
+                self.log.push(format!("brain error {}: {}", e.code, e.message));
                 self.emit_ui(UiEvent::Error(e.clone()));
             }
             BrainEvent::Commands(c) => {
@@ -724,10 +709,7 @@ impl<T: Transport> Client<T> {
                 self.send(ev::COMMAND_RESULTS, &CommandResults { results })?;
             }
             BrainEvent::ConfirmRequest(r) => {
-                if self.cfg.confirm == ConfirmPolicy::Ask
-                    && !self.stopped
-                    && self.ui_sink.is_some()
-                {
+                if self.cfg.confirm == ConfirmPolicy::Ask && !self.stopped && self.ui_sink.is_some() {
                     // Deny any lingering prior confirm so none stays orphaned.
                     self.deny_pending_confirm("superseded")?;
                     self.log.push(format!("confirm ask: {}", r.summary));

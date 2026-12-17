@@ -15,10 +15,7 @@ fn main() {
     let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     if target_env == "msvc" {
         println!("cargo:rustc-link-arg-bin=Orbit=/MANIFEST:EMBED");
-        println!(
-            "cargo:rustc-link-arg-bin=Orbit=/MANIFESTINPUT:{}",
-            manifest.display()
-        );
+        println!("cargo:rustc-link-arg-bin=Orbit=/MANIFESTINPUT:{}", manifest.display());
     }
 
     // Compile the Win32 icon resource so Orbit.exe carries assets/orbit.ico in Explorer & Taskbar.

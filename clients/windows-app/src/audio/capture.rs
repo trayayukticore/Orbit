@@ -13,16 +13,14 @@ use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
     AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, DEVICE_STATE_ACTIVE,
-    IAudioCaptureClient, IAudioClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
-    WAVE_FORMAT_PCM, WAVEFORMATEX, eCapture, eConsole,
+    IAudioCaptureClient, IAudioClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, WAVE_FORMAT_PCM,
+    WAVEFORMATEX, eCapture, eConsole,
 };
 use windows::Win32::System::Com::{
-    CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
-    CoUninitialize, STGM_READ,
+    CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, STGM_READ,
 };
 use windows::Win32::System::Threading::{
-    AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW, CreateEventW, SetEvent,
-    WaitForSingleObject,
+    AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW, CreateEventW, SetEvent, WaitForSingleObject,
 };
 use windows::core::{PCWSTR, w};
 
@@ -123,11 +121,7 @@ pub fn list_capture_devices() -> Vec<AudioDeviceInfo> {
             {
                 let name = device_friendly_name(&dev).unwrap_or_else(|| format!("Microphone {}", i + 1));
                 let is_default = default_id.as_deref() == Some(id.as_str());
-                out.push(AudioDeviceInfo {
-                    id,
-                    name,
-                    is_default,
-                });
+                out.push(AudioDeviceInfo { id, name, is_default });
             }
         }
     }
@@ -158,8 +152,7 @@ fn open_capture_device(enm: &IMMDeviceEnumerator, preferred_id: Option<&str>) ->
             return Ok(dev);
         }
     }
-    unsafe { enm.GetDefaultAudioEndpoint(eCapture, eConsole) }
-        .map_err(|e| format!("no default capture device: {e}"))
+    unsafe { enm.GetDefaultAudioEndpoint(eCapture, eConsole) }.map_err(|e| format!("no default capture device: {e}"))
 }
 
 fn run_capture_loop(
@@ -189,12 +182,11 @@ fn capture_inner(
     ev: HANDLE,
     tx: &Sender<CaptureAudioEvent>,
 ) -> Result<(), String> {
-    let enm: IMMDeviceEnumerator =
-        unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
-            .map_err(|e| format!("MMDeviceEnumerator: {e}"))?;
+    let enm: IMMDeviceEnumerator = unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
+        .map_err(|e| format!("MMDeviceEnumerator: {e}"))?;
     let dev = open_capture_device(&enm, device_id)?;
-    let client: IAudioClient = unsafe { dev.Activate(CLSCTX_ALL, None) }
-        .map_err(|e| format!("Activate IAudioClient: {e}"))?;
+    let client: IAudioClient =
+        unsafe { dev.Activate(CLSCTX_ALL, None) }.map_err(|e| format!("Activate IAudioClient: {e}"))?;
 
     let target_wfx = WAVEFORMATEX {
         wFormatTag: WAVE_FORMAT_PCM as u16,
@@ -217,21 +209,9 @@ fn capture_inner(
     let mut mix_bits = 16u16;
     let mut mix_is_float = false;
 
-    if unsafe {
-        client.Initialize(
-            AUDCLNT_SHAREMODE_SHARED,
-            auto_flags,
-            hns_period,
-            0,
-            &target_wfx,
-            None,
-        )
-    }
-    .is_err()
-    {
+    if unsafe { client.Initialize(AUDCLNT_SHAREMODE_SHARED, auto_flags, hns_period, 0, &target_wfx, None) }.is_err() {
         // Fallback: open in native mix format and downsample with PolyphaseResampler.
-        let mix_ptr = unsafe { client.GetMixFormat() }
-            .map_err(|e| format!("GetMixFormat: {e}"))?;
+        let mix_ptr = unsafe { client.GetMixFormat() }.map_err(|e| format!("GetMixFormat: {e}"))?;
         let mix = unsafe { *mix_ptr };
         mix_rate = mix.nSamplesPerSec;
         mix_channels = mix.nChannels.max(1);
@@ -253,13 +233,11 @@ fn capture_inner(
     }
 
     unsafe { client.SetEventHandle(ev) }.map_err(|e| format!("SetEventHandle: {e}"))?;
-    let cap: IAudioCaptureClient =
-        unsafe { client.GetService() }.map_err(|e| format!("GetService capture: {e}"))?;
+    let cap: IAudioCaptureClient = unsafe { client.GetService() }.map_err(|e| format!("GetService capture: {e}"))?;
     unsafe { client.Start() }.map_err(|e| format!("capture Start: {e}"))?;
 
     let mut chunker = PcmChunker::new(DEFAULT_CHUNK_MS, TARGET_SAMPLE_RATE);
-    let mut resampler = using_mix_resampler
-        .then(|| PolyphaseResampler::new(mix_rate, TARGET_SAMPLE_RATE));
+    let mut resampler = using_mix_resampler.then(|| PolyphaseResampler::new(mix_rate, TARGET_SAMPLE_RATE));
     let mut seq = 0u32;
     let started = Instant::now();
     let mut saw_nonzero = false;
@@ -293,10 +271,7 @@ fn capture_inner(
                 s.to_vec()
             } else if mix_is_float && mix_bits == 32 {
                 let floats = unsafe {
-                    std::slice::from_raw_parts(
-                        data_ptr as *const f32,
-                        num_frames as usize * mix_channels as usize,
-                    )
+                    std::slice::from_raw_parts(data_ptr as *const f32, num_frames as usize * mix_channels as usize)
                 };
                 let mut mono_f = Vec::with_capacity(num_frames as usize);
                 for frame in floats.chunks_exact(mix_channels as usize) {
@@ -309,10 +284,7 @@ fn capture_inner(
                 }
             } else {
                 let i16s = unsafe {
-                    std::slice::from_raw_parts(
-                        data_ptr as *const i16,
-                        num_frames as usize * mix_channels as usize,
-                    )
+                    std::slice::from_raw_parts(data_ptr as *const i16, num_frames as usize * mix_channels as usize)
                 };
                 let mut mono = Vec::with_capacity(num_frames as usize);
                 for frame in i16s.chunks_exact(mix_channels as usize) {

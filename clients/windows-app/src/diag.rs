@@ -52,9 +52,7 @@ pub fn run_selftest() -> Result<Vec<String>, String> {
     notes.push("disclosure: copy & recipients verified".into());
 
     // 4. WebView2 IPC allowlist + tokens.css drift check
-    if !tokens_css().contains("--ff-canopy: #FF6233;")
-        || crate::webview::embedded_asset("tokens.css").is_none()
-    {
+    if !tokens_css().contains("--ff-canopy: #FF6233;") || crate::webview::embedded_asset("tokens.css").is_none() {
         return Err("selftest: tokens.css check failed".into());
     }
     match parse_message(r#"{"v":1,"type":"ask","id":"1","data":{"text":"find Jev"}}"#) {
@@ -153,12 +151,9 @@ pub fn run_doctor() -> String {
         // Quick one-frame capture check.
         match freefall_windows::win::capture::WinCapture::new(None).and_then(|mut c| {
             let b = c.display_bounds(cursor_d).ok_or("no bounds")?;
-            let plan = freefall_client_core::privacy::plan_capture(
-                &CaptureScope::FullScreen { display: cursor_d },
-                b,
-                &[],
-            )
-            .map_err(|e| format!("{e:?}"))?;
+            let plan =
+                freefall_client_core::privacy::plan_capture(&CaptureScope::FullScreen { display: cursor_d }, b, &[])
+                    .map_err(|e| format!("{e:?}"))?;
             freefall_client_core::backend::Capture::grab(&mut c, cursor_d, &plan)
         }) {
             Ok(frame) => lines.push(format!(
@@ -189,11 +184,10 @@ fn check_mic_consent_registry() -> &'static str {
             .encode_utf16()
             .chain(std::iter::once(0))
             .collect();
-    let parent: Vec<u16> =
-        r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
+    let parent: Vec<u16> = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
     let val: Vec<u16> = "Value".encode_utf16().chain(std::iter::once(0)).collect();
     for key_path in [sub, parent] {
         let mut hkey = HKEY::default();
@@ -247,15 +241,7 @@ fn check_layout_toggle_registry() -> String {
     let val: Vec<u16> = "Hotkey".encode_utf16().chain(std::iter::once(0)).collect();
     let mut hkey = HKEY::default();
     unsafe {
-        if RegOpenKeyExW(
-            HKEY_CURRENT_USER,
-            PCWSTR(sub.as_ptr()),
-            Some(0),
-            KEY_READ,
-            &mut hkey,
-        )
-        .is_ok()
-        {
+        if RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(sub.as_ptr()), Some(0), KEY_READ, &mut hkey).is_ok() {
             let mut buf = [0u16; 16];
             let mut sz = (buf.len() * 2) as u32;
             let ok = RegQueryValueExW(
@@ -291,8 +277,7 @@ pub fn export_ui_manifest(dir: &Path) -> Result<(), String> {
     ];
     for p in pages {
         if let Some((_, bytes)) = crate::webview::embedded_asset(p) {
-            std::fs::write(dir.join(p), bytes)
-                .map_err(|e| format!("write {p}: {e}"))?;
+            std::fs::write(dir.join(p), bytes).map_err(|e| format!("write {p}: {e}"))?;
         }
     }
     #[cfg(windows)]

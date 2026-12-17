@@ -104,28 +104,25 @@ pub enum HotkeyEvent {
 mod win_hotkeys {
     use super::*;
     use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
-    use windows::Win32::Security::{
-        GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
-    };
+    use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Threading::{
         GetCurrentThreadId, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, GetKeyboardLayoutList, HKL, VK_CONTROL, VK_LSHIFT, VK_MENU,
-        VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_SHIFT,
+        GetAsyncKeyState, GetKeyboardLayoutList, HKL, VK_CONTROL, VK_LSHIFT, VK_MENU, VK_RCONTROL, VK_RMENU, VK_RSHIFT,
+        VK_SHIFT,
     };
     use windows::Win32::UI::Input::{
-        GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT,
-        RIDEV_INPUTSINK, RIM_TYPEKEYBOARD, RegisterRawInputDevices,
+        GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT, RIDEV_INPUTSINK,
+        RIM_TYPEKEYBOARD, RegisterRawInputDevices,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, DispatchMessageW, GetCursorPos, GetForegroundWindow, GetMessageW,
-        GetWindowThreadProcessId, HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, MSG,
-        MSLLHOOKSTRUCT, PostThreadMessageW, SetWindowsHookExW, TranslateMessage,
-        UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP, WM_KEYDOWN, WM_KEYUP,
-        WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN,
-        WM_SYSKEYDOWN, WM_SYSKEYUP,
+        CallNextHookEx, DispatchMessageW, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId,
+        HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, MSG, MSLLHOOKSTRUCT, PostThreadMessageW, SetWindowsHookExW,
+        TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP, WM_KEYDOWN, WM_KEYUP,
+        WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN,
+        WM_SYSKEYUP,
     };
 
     const WM_REINSTALL_HOOKS: u32 = WM_APP + 61;
@@ -156,10 +153,7 @@ mod win_hotkeys {
     }
 
     fn encode_mods(m: Modifiers) -> u32 {
-        (m.ctrl as u32)
-            | ((m.alt as u32) << 1)
-            | ((m.shift as u32) << 2)
-            | ((m.win as u32) << 3)
+        (m.ctrl as u32) | ((m.alt as u32) << 1) | ((m.shift as u32) << 2) | ((m.win as u32) << 3)
     }
 
     fn decode_mods(bits: u32) -> Modifiers {
@@ -189,14 +183,11 @@ mod win_hotkeys {
             if k.dwExtraInfo == EVENT_TAG as usize {
                 return unsafe { CallNextHookEx(None, code, wparam, lparam) };
             }
-            let scan_full = k.scanCode
-                | if (k.flags.0 & LLKHF_EXTENDED.0) != 0 {
-                    0x200
-                } else {
-                    0
-                };
+            let scan_full = k.scanCode | if (k.flags.0 & LLKHF_EXTENDED.0) != 0 { 0x200 } else { 0 };
             // §6.5: Ignore fake LeftCtrl emitted before RightAlt on AltGr keyboards.
-            if k.vkCode as u16 == VK_LCONTROL && (k.scanCode == ALTGR_FAKE_CTRL_SCAN || scan_full == ALTGR_FAKE_CTRL_SCAN) {
+            if k.vkCode as u16 == VK_LCONTROL
+                && (k.scanCode == ALTGR_FAKE_CTRL_SCAN || scan_full == ALTGR_FAKE_CTRL_SCAN)
+            {
                 return unsafe { CallNextHookEx(None, code, wparam, lparam) };
             }
 
@@ -408,9 +399,7 @@ mod win_hotkeys {
                 })
                 .map_err(|e| format!("spawn hotkey thread: {e}"))?;
 
-            let tid = ready_rx
-                .recv()
-                .map_err(|_| "hotkey thread aborted".to_string())??;
+            let tid = ready_rx.recv().map_err(|_| "hotkey thread aborted".to_string())??;
 
             Ok(Self {
                 rx,
@@ -434,9 +423,7 @@ mod win_hotkeys {
                 dwFlags: RIDEV_INPUTSINK,
                 hwndTarget: hwnd,
             }];
-            unsafe {
-                RegisterRawInputDevices(&dev, std::mem::size_of::<RAWINPUTDEVICE>() as u32).is_ok()
-            }
+            unsafe { RegisterRawInputDevices(&dev, std::mem::size_of::<RAWINPUTDEVICE>() as u32).is_ok() }
         }
 
         pub fn on_wm_input(&mut self, hraw: HRAWINPUT) {
@@ -447,14 +434,7 @@ mod win_hotkeys {
                     return;
                 }
                 let mut buf = vec![0u8; size as usize];
-                if GetRawInputData(
-                    hraw,
-                    RID_INPUT,
-                    Some(buf.as_mut_ptr() as *mut _),
-                    &mut size,
-                    hdr_sz,
-                ) != size
-                {
+                if GetRawInputData(hraw, RID_INPUT, Some(buf.as_mut_ptr() as *mut _), &mut size, hdr_sz) != size {
                     return;
                 }
                 if buf.len() < std::mem::size_of::<RAWINPUT>() {
@@ -484,12 +464,7 @@ mod win_hotkeys {
             let act = self.liveness.check(now);
             if act == LivenessAction::Reinstall {
                 unsafe {
-                    let _ = PostThreadMessageW(
-                        self.thread_id,
-                        WM_REINSTALL_HOOKS,
-                        WPARAM(0),
-                        LPARAM(0),
-                    );
+                    let _ = PostThreadMessageW(self.thread_id, WM_REINSTALL_HOOKS, WPARAM(0), LPARAM(0));
                 }
             }
             act

@@ -7,9 +7,7 @@ pub const SECURE_DESKTOP_MESSAGE: &str =
 mod imp {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::System::RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification};
-    use windows::Win32::System::StationsAndDesktops::{
-        CloseDesktop, DESKTOP_CONTROL_FLAGS, OpenInputDesktop,
-    };
+    use windows::Win32::System::StationsAndDesktops::{CloseDesktop, DESKTOP_CONTROL_FLAGS, OpenInputDesktop};
 
     pub fn register_session_notifications(hwnd: HWND) {
         // SAFETY: valid top-level HWND.
@@ -24,7 +22,11 @@ mod imp {
         // DESKTOP_READOBJECTS = 0x0001
         // SAFETY: opens and immediately closes the input desktop handle when accessible.
         unsafe {
-            match OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, windows::Win32::System::StationsAndDesktops::DESKTOP_ACCESS_FLAGS(0x0001)) {
+            match OpenInputDesktop(
+                DESKTOP_CONTROL_FLAGS(0),
+                false,
+                windows::Win32::System::StationsAndDesktops::DESKTOP_ACCESS_FLAGS(0x0001),
+            ) {
                 Ok(h) => {
                     let _ = CloseDesktop(h);
                     false
@@ -42,6 +44,6 @@ mod imp {
     }
 }
 
+pub use imp::is_secure_desktop;
 #[cfg(windows)]
 pub use imp::register_session_notifications;
-pub use imp::is_secure_desktop;

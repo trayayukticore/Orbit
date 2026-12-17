@@ -254,12 +254,15 @@ pub fn check_conflict(
     }
     if s.modifiers.win {
         return Some(ShortcutConflict {
-            message: format!("{} uses the Windows key, which Windows reserves for system shortcuts.", s.display()),
+            message: format!(
+                "{} uses the Windows key, which Windows reserves for system shortcuts.",
+                s.display()
+            ),
             blocking: true,
         });
     }
     let m = s.modifiers;
-    if (m.alt && !m.ctrl && !m.win && (s.vk == VK_TAB || s.vk == (0x73 /* F4 */)))
+    if (m.alt && !m.ctrl && !m.win && (s.vk == VK_TAB || s.vk == (0x73/* F4 */)))
         || (m.ctrl && m.alt && s.vk == VK_DELETE)
         || (m.ctrl && m.shift && !m.alt && s.vk == VK_ESCAPE)
     {
@@ -378,21 +381,44 @@ mod tests {
     fn conflicts_refuse_system_bare_and_duplicate_chords() {
         let none = LayoutToggleHotkey::None;
         assert!(!is_allowed(Shortcut::new(VK_ESCAPE, Modifiers::CTRL), &[], none, false));
-        assert!(!is_allowed(Shortcut::new(b'K' as u16, Modifiers::NONE), &[], none, false));
         assert!(!is_allowed(
-            Shortcut::new(b'L' as u16, Modifiers { win: true, ..Modifiers::NONE }),
+            Shortcut::new(b'K' as u16, Modifiers::NONE),
             &[],
             none,
             false
         ));
         assert!(!is_allowed(
-            Shortcut::new(VK_TAB, Modifiers { alt: true, ..Modifiers::NONE }),
+            Shortcut::new(
+                b'L' as u16,
+                Modifiers {
+                    win: true,
+                    ..Modifiers::NONE
+                }
+            ),
             &[],
             none,
             false
         ));
         assert!(!is_allowed(
-            Shortcut::new(0x73, Modifiers { alt: true, ..Modifiers::NONE }),
+            Shortcut::new(
+                VK_TAB,
+                Modifiers {
+                    alt: true,
+                    ..Modifiers::NONE
+                }
+            ),
+            &[],
+            none,
+            false
+        ));
+        assert!(!is_allowed(
+            Shortcut::new(
+                0x73,
+                Modifiers {
+                    alt: true,
+                    ..Modifiers::NONE
+                }
+            ),
             &[],
             none,
             false

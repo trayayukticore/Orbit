@@ -8,16 +8,12 @@ use std::thread::JoinHandle;
 
 use freefall_ui_core::audio::TARGET_SAMPLE_RATE;
 use windows::Win32::Media::Audio::{
-    AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
-    AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, IAudioClient, IAudioRenderClient,
-    IMMDeviceEnumerator, MMDeviceEnumerator, WAVE_FORMAT_PCM, WAVEFORMATEX, eConsole, eRender,
+    AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+    IAudioClient, IAudioRenderClient, IMMDeviceEnumerator, MMDeviceEnumerator, WAVE_FORMAT_PCM, WAVEFORMATEX, eConsole,
+    eRender,
 };
-use windows::Win32::System::Com::{
-    CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
-};
-use windows::Win32::System::Threading::{
-    AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW,
-};
+use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
+use windows::Win32::System::Threading::{AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW};
 use windows::core::w;
 
 struct RenderState {
@@ -144,13 +140,11 @@ fn render_inner(
     playing: Arc<AtomicBool>,
     shutdown: Arc<AtomicBool>,
 ) -> Result<(), String> {
-    let enm: IMMDeviceEnumerator =
-        unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
-            .map_err(|e| format!("MMDeviceEnumerator: {e}"))?;
+    let enm: IMMDeviceEnumerator = unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
+        .map_err(|e| format!("MMDeviceEnumerator: {e}"))?;
     let dev = unsafe { enm.GetDefaultAudioEndpoint(eRender, eConsole) }
         .map_err(|e| format!("GetDefaultAudioEndpoint: {e}"))?;
-    let client: IAudioClient =
-        unsafe { dev.Activate(CLSCTX_ALL, None) }.map_err(|e| format!("Activate: {e}"))?;
+    let client: IAudioClient = unsafe { dev.Activate(CLSCTX_ALL, None) }.map_err(|e| format!("Activate: {e}"))?;
 
     let wfx = WAVEFORMATEX {
         wFormatTag: WAVE_FORMAT_PCM as u16,
@@ -168,8 +162,7 @@ fn render_inner(
         .map_err(|e| format!("render Initialize: {e}"))?;
 
     let buf_frames = unsafe { client.GetBufferSize() }.unwrap_or(480);
-    let render: IAudioRenderClient =
-        unsafe { client.GetService() }.map_err(|e| format!("GetService render: {e}"))?;
+    let render: IAudioRenderClient = unsafe { client.GetService() }.map_err(|e| format!("GetService render: {e}"))?;
     unsafe { client.Start() }.map_err(|e| format!("render Start: {e}"))?;
 
     while !shutdown.load(Ordering::Relaxed) {

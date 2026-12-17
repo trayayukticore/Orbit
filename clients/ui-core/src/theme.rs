@@ -128,10 +128,22 @@ pub mod motion {
         pub damping_fraction: f64,
     }
 
-    pub const SNAPPY: Spring = Spring { response: 0.28, damping_fraction: 0.82 };
-    pub const BUDDY: Spring = Spring { response: 0.42, damping_fraction: 0.72 };
-    pub const SOFT: Spring = Spring { response: 0.55, damping_fraction: 0.90 };
-    pub const POP: Spring = Spring { response: 0.32, damping_fraction: 0.60 };
+    pub const SNAPPY: Spring = Spring {
+        response: 0.28,
+        damping_fraction: 0.82,
+    };
+    pub const BUDDY: Spring = Spring {
+        response: 0.42,
+        damping_fraction: 0.72,
+    };
+    pub const SOFT: Spring = Spring {
+        response: 0.55,
+        damping_fraction: 0.90,
+    };
+    pub const POP: Spring = Spring {
+        response: 0.32,
+        damping_fraction: 0.60,
+    };
 
     pub const DURATION_MICRO: f64 = 0.12;
     pub const DURATION_FAST: f64 = 0.18;

@@ -21,36 +21,81 @@ pub struct RawEnvelope {
 #[derive(Debug, Clone, PartialEq)]
 pub enum PageAction {
     Ready,
-    Ask { text: String, replay: bool },
+    Ask {
+        text: String,
+        replay: bool,
+    },
     ToggleTalk,
+    TalkDown,
+    TalkUp,
     RetryConnect,
     AcceptModelOffer,
-    OpenWindow { window: String, pane: Option<String> },
+    OpenWindow {
+        window: String,
+        pane: Option<String>,
+    },
     DismissShortcutNote,
     OpenUpdate,
     DismissUpdate,
-    SetLive { enabled: bool },
-    SetMode { mode: String },
-    ConfirmReply { id: String, approved: bool },
+    SetLive {
+        enabled: bool,
+    },
+    SetMode {
+        mode: String,
+    },
+    ConfirmReply {
+        id: String,
+        approved: bool,
+    },
     DismissAnswer,
     CopyAnswer,
     InsertAnswer,
     StopTask,
     Quit,
     AcceptDisclosure,
-    SetPrivacy { capture_mode: String, private_app: String },
-    SaveKey { provider: String, account: Option<String>, key: String },
-    RemoveKey { account: String },
+    SetPrivacy {
+        capture_mode: String,
+        private_app: String,
+    },
+    SaveKey {
+        provider: String,
+        account: Option<String>,
+        key: String,
+        force: bool,
+    },
+    TestConnection {
+        provider: String,
+        model: Option<String>,
+        key: Option<String>,
+        local_endpoint: Option<String>,
+    },
+    ProbeLocalModels {
+        endpoint: String,
+        backend: Option<String>,
+    },
+    RemoveKey {
+        account: String,
+    },
     UpdateSettings(Value),
     ClearMemory,
     CheckUpdates,
+    RefreshDiagnostics,
     OpenMicSettings,
     TestCapture,
     RunOnboardingPractice,
-    OnboardingAction { action: String },
-    ReplayTask { title: String },
-    CopyHistory { id: String },
-    DeleteHistory { id: String },
+    OnboardingAction {
+        action: String,
+    },
+    ReplayTask {
+        title: String,
+    },
+    CopyHistory {
+        id: String,
+    },
+    DeleteHistory {
+        id: String,
+    },
+    ClearHistory,
 }
 
 pub fn parse_message(raw_json: &str) -> Result<PageAction, String> {
@@ -73,11 +118,16 @@ pub fn parse_message(raw_json: &str) -> Result<PageAction, String> {
             Ok(PageAction::Ask { text, replay })
         }
         "toggle_talk" => Ok(PageAction::ToggleTalk),
+        "talk_down" => Ok(PageAction::TalkDown),
+        "talk_up" => Ok(PageAction::TalkUp),
         "retry_connect" => Ok(PageAction::RetryConnect),
         "accept_model_offer" => Ok(PageAction::AcceptModelOffer),
         "open_window" => {
             let window = req_str(d, "window", 32)?;
-            if !matches!(window.as_str(), "popover" | "settings" | "onboarding" | "history" | "share") {
+            if !matches!(
+                window.as_str(),
+                "popover" | "settings" | "onboarding" | "history" | "share"
+            ) {
                 return Err(format!("ipc: unknown window {window}"));
             }
             let pane = d
@@ -141,11 +191,42 @@ pub fn parse_message(raw_json: &str) -> Result<PageAction, String> {
                 .and_then(Value::as_str)
                 .map(|s| s.chars().take(64).collect());
             let key = req_str(d, "key", 4096)?;
+            let force = d.get("force").and_then(Value::as_bool).unwrap_or(false);
             Ok(PageAction::SaveKey {
                 provider,
                 account,
                 key,
+                force,
             })
+        }
+        "test_connection" => {
+            let provider = req_str(d, "provider", 48)?;
+            let model = d
+                .get("model")
+                .and_then(Value::as_str)
+                .map(|s| s.chars().take(128).collect());
+            let key = d
+                .get("key")
+                .and_then(Value::as_str)
+                .map(|s| s.chars().take(4096).collect());
+            let local_endpoint = d
+                .get("local_endpoint")
+                .and_then(Value::as_str)
+                .map(|s| s.chars().take(256).collect());
+            Ok(PageAction::TestConnection {
+                provider,
+                model,
+                key,
+                local_endpoint,
+            })
+        }
+        "probe_local_models" => {
+            let endpoint = req_str(d, "endpoint", 256)?;
+            let backend = d
+                .get("backend")
+                .and_then(Value::as_str)
+                .map(|s| s.chars().take(32).collect());
+            Ok(PageAction::ProbeLocalModels { endpoint, backend })
         }
         "remove_key" => {
             let account = req_str(d, "account", 64)?;
@@ -159,6 +240,7 @@ pub fn parse_message(raw_json: &str) -> Result<PageAction, String> {
         }
         "clear_memory" => Ok(PageAction::ClearMemory),
         "check_updates" => Ok(PageAction::CheckUpdates),
+        "refresh_diagnostics" => Ok(PageAction::RefreshDiagnostics),
         "open_mic_settings" => Ok(PageAction::OpenMicSettings),
         "test_capture" => Ok(PageAction::TestCapture),
         "run_onboarding_practice" => Ok(PageAction::RunOnboardingPractice),
@@ -181,6 +263,7 @@ pub fn parse_message(raw_json: &str) -> Result<PageAction, String> {
             let id = req_str(d, "id", 128)?;
             Ok(PageAction::DeleteHistory { id })
         }
+        "clear_history" => Ok(PageAction::ClearHistory),
         other => Err(format!("ipc: unknown message type '{other}'")),
     }
 }
@@ -239,10 +322,7 @@ mod tests {
         );
         assert!(parse_message(r#"{"v":2,"type":"ask","id":"1","data":{}}"#).is_err());
         assert!(parse_message(r#"{"v":1,"type":"eval_js","id":"1","data":{}}"#).is_err());
-        assert!(
-            parse_message(r#"{"v":1,"type":"open_window","id":"1","data":{"window":"evil"}}"#)
-                .is_err()
-        );
+        assert!(parse_message(r#"{"v":1,"type":"open_window","id":"1","data":{"window":"evil"}}"#).is_err());
         assert_eq!(mask_key_suffix("sk-proj-abcd1234"), "••••1234");
     }
 }

@@ -35,13 +35,7 @@ impl OnboardingTab {
 }
 
 impl OnboardingStep {
-    pub const ALL: [Self; 5] = [
-        Self::Agent,
-        Self::Share,
-        Self::Permissions,
-        Self::Voice,
-        Self::Practice,
-    ];
+    pub const ALL: [Self; 5] = [Self::Agent, Self::Share, Self::Permissions, Self::Voice, Self::Practice];
 
     pub const fn name(self) -> &'static str {
         match self {
@@ -145,7 +139,9 @@ impl OnboardingFlow {
     }
 
     pub fn can_finish(&self, f: OnboardingFacts) -> bool {
-        f.consent_covered && self.seen.contains(&OnboardingStep::Share) && self.seen.contains(&OnboardingStep::Permissions)
+        f.consent_covered
+            && self.seen.contains(&OnboardingStep::Share)
+            && self.seen.contains(&OnboardingStep::Permissions)
     }
 
     pub fn can_enter(&self, s: OnboardingStep, f: OnboardingFacts) -> bool {
@@ -209,7 +205,12 @@ impl OnboardingFlow {
 
     pub fn walked(to: OnboardingStep) -> Self {
         let mut f = Self::default();
-        while f.step < to && f.next(OnboardingFacts { consent_covered: true, permissions_granted: false }) {}
+        while f.step < to
+            && f.next(OnboardingFacts {
+                consent_covered: true,
+                permissions_granted: false,
+            })
+        {}
         f
     }
 
@@ -314,7 +315,11 @@ mod tests {
     fn permission_rows_focus_first_missing() {
         assert_eq!(
             PermissionFocus::rows(&[true, false, false]),
-            vec![PermissionFocus::Done, PermissionFocus::Current, PermissionFocus::Waiting]
+            vec![
+                PermissionFocus::Done,
+                PermissionFocus::Current,
+                PermissionFocus::Waiting
+            ]
         );
     }
 }
