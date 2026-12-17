@@ -615,6 +615,12 @@ class SafetyGate:
                 backend = getattr(self.decider, "name", "decider")
             except Exception as exc:
                 backend = f"local (decider failed: {type(exc).__name__})"
+                # Sticky fallback: a saved-but-invalid/zero-credit decider
+                # key would otherwise tax every command with a failed API
+                # call. One hard failure = local checker for the rest of the
+                # run. A mere timeout keeps the decider (it may recover).
+                if not isinstance(exc, TimeoutError):
+                    self.decider = None
         if answers is not None:
             # The decider answered. A missing risk answer or an unusable score
             # (NaN, infinity, out of range, a boolean) means it is broken: no

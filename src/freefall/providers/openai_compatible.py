@@ -85,6 +85,9 @@ class OpenAICompatibleProvider:
         if not self.base_url:
             raise ProviderError(f"no base URL for {self.vendor}")
         self.timing = StreamTiming()
+        yielded = False
+        saw_reasoning = False
+        finish_reason = None
         async for ev in sse_json(
             f"{self.base_url}/chat/completions",
             headers=self.headers(),
@@ -97,8 +100,14 @@ class OpenAICompatibleProvider:
                 msg = err.get("message", "") if isinstance(err, dict) else str(err)
                 raise ProviderError(f"{self.vendor} error: {redact(msg)[:200]}")
             for choice in ev.get("choices") or []:
-                text = (choice.get("delta") or {}).get("content")
+                delta = choice.get("delta") or {}
+                if delta.get("reasoning") or delta.get("reasoning_content"):
+                    saw_reasoning = True
+                if choice.get("finish_reason"):
+                    finish_reason = choice["finish_reason"]
+                text = delta.get("content")
                 if text:
+                    yielded = True
                     self.timing.mark_token()
                     yield text
             usage = ev.get("usage")
@@ -106,6 +115,20 @@ class OpenAICompatibleProvider:
                 self.timing.input_tokens = usage.get("prompt_tokens")
                 self.timing.output_tokens = usage.get("completion_tokens")
         self.timing.mark_done()
+        if not yielded:
+            # Reasoning models (incl. free OpenRouter ones) can spend the
+            # whole token budget thinking and return zero content. Surface
+            # that once, plainly, instead of burning every retry turn on
+            # "no valid command lines".
+            why = (
+                f"it spent the {max_tokens}-token budget reasoning and returned no text"
+                if saw_reasoning or finish_reason == "length"
+                else "it returned no text"
+            )
+            raise ProviderError(
+                f"{self.vendor} model {self.model}: {why} "
+                f"(finish_reason={finish_reason}). Raise max_tokens or pick another model in Settings > Models."
+            )
 
 
 def is_ollama(vendor: str, base_url: str) -> bool:

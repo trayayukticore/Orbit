@@ -1410,6 +1410,14 @@ class Brain:
                 self.tasks.activate(self.note_task_id)
         first = await self.ring.wait_first(timeout=5.0)
         if first is None:
+            # Windows has no Screen Recording permission to grant; sending
+            # users hunting for one wastes their time. Name the real check.
+            if sys.platform == "win32":
+                return RunResult(
+                    "error",
+                    error="no screen frames from the app (capture did not start; "
+                    "Windows needs no screen permission — restart Orbit and try again)",
+                )
             return RunResult("error", error="no frames captured (Screen Recording permission?)")
         if self.transcript:
             await self.ground_target(self.transcript[-1], first)

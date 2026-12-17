@@ -92,7 +92,9 @@ def test_serve_falls_back_to_local_decider(monkeypatch):
     _clear_keys(monkeypatch)
     cfg = Config(provider="fake:demo", decider="openai:gpt-6-luna")
     notes = serve_notes(cfg)
-    assert cfg.decider == "local" and len(notes) == 1 and "offline" in notes[0]
+    assert cfg.decider == "local" and "offline" in notes[0]
+    # Default speech-to-text has no key either: said plainly, typed tasks OK.
+    assert any("push-to-talk will not work" in n for n in notes)
     cfg = Config(provider="openrouter:google/gemini-3.1-flash-lite", decider="local")
     assert "OPENROUTER_API_KEY" in serve_notes(cfg)[0]
 
@@ -137,7 +139,7 @@ def test_serve_says_where_the_key_came_from(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", FAKE_OR_KEY)
     monkeypatch.setenv("FREEFALL_APP_KEYS", "OPENROUTER_API_KEY")
     notes = serve_notes(Config(provider="openrouter:x/y", decider="local"))
-    assert notes == ["model openrouter:x/y uses OPENROUTER_API_KEY, from Freefall.app (Keychain)"]
+    assert notes[0] == "model openrouter:x/y uses OPENROUTER_API_KEY, from Freefall.app (Keychain)"
     assert not any("sk-or" in n for n in notes)
     monkeypatch.delenv("FREEFALL_APP_KEYS")
     assert serve_notes(Config(provider="openrouter:x/y", decider="local"))[0].endswith("from this environment")

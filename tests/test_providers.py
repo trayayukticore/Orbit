@@ -345,3 +345,36 @@ def test_anthropic_rejects_stream_without_message_stop(mock, monkeypatch):
     with pytest.raises(ProviderError, match="ended before message_stop"):
         collect(provider, images=())
     assert provider.timing.done_at is None
+
+
+def test_openrouter_free_model_token_floor_and_reasoning_only_error(mock, monkeypatch):
+    seen = mock(
+        lambda r: sse(
+            [
+                {"choices": [{"delta": {"reasoning": "thinking..."}}]},
+                {"choices": [{"delta": {}, "finish_reason": "length"}]},
+            ]
+        )
+    )
+    p = get_provider(
+        "openrouter:nvidia/nemotron-3.5-super-vl:free",
+        cfg_with(monkeypatch, OPENROUTER_API_KEY="sk-test"),
+    )
+    with pytest.raises(ProviderError, match="spent the .*token budget reasoning"):
+        collect(p)
+    body = json.loads(seen[0].content)
+    assert body["max_tokens"] >= 2000  # free reasoning models get headroom
+
+
+def test_openrouter_402_plain_language(mock, monkeypatch):
+    mock(
+        lambda r: httpx.Response(
+            402, json={"error": {"message": "Insufficient credits", "code": 402}}
+        )
+    )
+    p = get_provider(
+        "openrouter:google/gemini-3.1-flash-lite",
+        cfg_with(monkeypatch, OPENROUTER_API_KEY="sk-test"),
+    )
+    with pytest.raises(ProviderError, match="no credits for this model"):
+        collect(p)

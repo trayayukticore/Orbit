@@ -89,6 +89,23 @@ async def _sse_data(resp: httpx.Response) -> AsyncIterator[str | None]:
     yield None
 
 
+def _plain_http_error(status: int, host: str, body: bytes) -> str:
+    """User-readable provider errors for the two statuses a zero-credit /
+    free-tier user actually hits; raw body kept for everything else."""
+    detail = _safe_error_text(body)
+    if status == 402:
+        return (
+            f"{host}: no credits for this model (HTTP 402). Pick a :free model "
+            f"in Settings > Models or add credits. ({detail})"
+        )
+    if status == 429:
+        return (
+            f"{host}: rate limited (HTTP 429) — free models are throttled when "
+            f"busy. Wait a few seconds and ask again. ({detail})"
+        )
+    return f"HTTP {status} from {host}: {detail}"
+
+
 async def sse_json(
     url: str,
     *,
@@ -97,36 +114,54 @@ async def sse_json(
     timing: StreamTiming | None = None,
     base_url: str = "",
 ) -> AsyncIterator[dict[str, Any]]:
-    """POST `payload` and yield each SSE `data:` JSON object as it arrives."""
+    """POST `payload` and yield each SSE `data:` JSON object as it arrives.
+
+    One automatic retry on HTTP 429 before anything is yielded (free-tier
+    throttling is transient); honours Retry-After, capped at 20 s."""
     c = client(base_url or _origin(url))
-    async with c.stream("POST", url, headers=headers, json=payload) as resp:
-        if timing:
-            timing.mark_headers()
-        if resp.status_code >= 400:
-            body = await resp.aread()
-            raise ProviderError(f"HTTP {resp.status_code} from {httpx.URL(url).host}: {_safe_error_text(body)}")
-        pending: list[str] = []
-        async for data in _sse_data(resp):
-            if data is None:
-                if not pending:
-                    continue
-                raw = "\n".join(pending)
-                pending.clear()
-            elif pending:
-                pending.append(data)
+    for attempt in (0, 1):
+        async with c.stream("POST", url, headers=headers, json=payload) as resp:
+            if timing:
+                timing.mark_headers()
+            if resp.status_code == 429 and attempt == 0:
+                await resp.aread()
+                try:
+                    wait = float(resp.headers.get("retry-after") or 5)
+                except ValueError:
+                    wait = 5.0
+                await asyncio.sleep(min(max(wait, 1.0), 20.0))
                 continue
-            else:
-                # Some compatible servers omit separators between complete objects.
-                raw = data
-            try:
-                event = json.loads(raw)
-            except json.JSONDecodeError as exc:
-                # Only an incomplete first line can continue after a newline.
-                if data is not None and exc.pos == len(raw):
-                    pending.append(data)
-                continue
-            if isinstance(event, dict):
+            if resp.status_code >= 400:
+                body = await resp.aread()
+                raise ProviderError(_plain_http_error(resp.status_code, httpx.URL(url).host, body))
+            async for event in _sse_events(resp):
                 yield event
+            return
+
+
+async def _sse_events(resp: httpx.Response) -> AsyncIterator[dict[str, Any]]:
+    pending: list[str] = []
+    async for data in _sse_data(resp):
+        if data is None:
+            if not pending:
+                continue
+            raw = "\n".join(pending)
+            pending.clear()
+        elif pending:
+            pending.append(data)
+            continue
+        else:
+            # Some compatible servers omit separators between complete objects.
+            raw = data
+        try:
+            event = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            # Only an incomplete first line can continue after a newline.
+            if data is not None and exc.pos == len(raw):
+                pending.append(data)
+            continue
+        if isinstance(event, dict):
+            yield event
 
 
 async def post_json(
@@ -135,5 +170,5 @@ async def post_json(
     c = client(base_url or _origin(url))
     resp = await c.post(url, headers=headers, json=payload, timeout=timeout or DEFAULT_TIMEOUT)
     if resp.status_code >= 400:
-        raise ProviderError(f"HTTP {resp.status_code} from {httpx.URL(url).host}: {_safe_error_text(resp.content)}")
+        raise ProviderError(_plain_http_error(resp.status_code, httpx.URL(url).host, resp.content))
     return resp.json()

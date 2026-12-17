@@ -74,6 +74,9 @@ pub fn build_child_env(
     env.insert("FREEFALL_APP_KEYS".to_string(), key_names.join(","));
     env.insert("FREEFALL_EXIT_WITH_APP".to_string(), "1".to_string());
     env.insert("PYTHONUNBUFFERED".to_string(), "1".to_string());
+    // Brain log is a file, not a console: force UTF-8 so non-ASCII task /
+    // provider text cannot raise UnicodeEncodeError under a locale codepage.
+    env.insert("PYTHONUTF8".to_string(), "1".to_string());
     env
 }
 
@@ -362,10 +365,26 @@ mod win_proc {
                 windows::Win32::Foundation::HANDLE_FLAGS(1),
             );
 
+            // stdin = the NUL device, NOT INVALID_HANDLE_VALUE: an invalid
+            // handle makes Python set sys.stdin = None, which crashed the
+            // brain at startup (exit_with_app read sys.stdin.buffer). A real
+            // NUL handle gives the brain a valid, always-EOF stdin.
+            let nul_in = std::fs::OpenOptions::new()
+                .read(true)
+                .open("NUL")
+                .map(|f| HANDLE(f.into_raw_handle() as *mut _))
+                .unwrap_or(INVALID_HANDLE_VALUE);
+            if nul_in != INVALID_HANDLE_VALUE {
+                let _ = windows::Win32::Foundation::SetHandleInformation(
+                    nul_in,
+                    1,
+                    windows::Win32::Foundation::HANDLE_FLAGS(1),
+                );
+            }
             let si = STARTUPINFOW {
                 cb: size_of::<STARTUPINFOW>() as u32,
                 dwFlags: STARTF_USESTDHANDLES,
-                hStdInput: INVALID_HANDLE_VALUE,
+                hStdInput: nul_in,
                 hStdOutput: raw_out,
                 hStdError: raw_err,
                 ..Default::default()
@@ -393,6 +412,9 @@ mod win_proc {
             wipe_utf16(&mut env_block);
             let _ = CloseHandle(raw_out);
             let _ = CloseHandle(raw_err);
+            if nul_in != INVALID_HANDLE_VALUE {
+                let _ = CloseHandle(nul_in);
+            }
 
             if let Err(e) = spawn_res {
                 let _ = CloseHandle(job);
@@ -547,11 +569,20 @@ impl BrainSupervisor {
             return self.status.clone();
         }
         if probe_port_listening(&host, port) {
-            let msg = format!(
-                "Port {port} is taken by another program. Quit it, or change the brain URL in Settings."
-            );
-            self.status = BrainStatus::Failed(msg);
-            return self.status.clone();
+            // If the listener is our own hung child (previous spawn timed
+            // out), kill it and fall through to a fresh spawn instead of
+            // blaming "another program" forever.
+            if self.is_managing_child() {
+                self.stop();
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            if probe_port_listening(&host, port) {
+                let msg = format!(
+                    "Port {port} is taken by another program. Quit it, or change the brain URL in Settings."
+                );
+                self.status = BrainStatus::Failed(msg);
+                return self.status.clone();
+            }
         }
 
         #[cfg(windows)]
@@ -592,6 +623,9 @@ impl BrainSupervisor {
             }
             let tail = win_proc::read_log_tail(&log_path, 4096);
             let reason = brain_launch::explain_failure(&tail, port, bundled);
+            // Kill the hung child so the next Retry spawns fresh instead of
+            // finding its own zombie holding the port.
+            self.stop();
             self.status = BrainStatus::Failed(reason);
             self.status.clone()
         }

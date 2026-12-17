@@ -24,6 +24,12 @@ class OpenRouterProvider(OpenAICompatibleProvider):
         # Keep latency low: no reasoning tokens unless the model requires them.
         p["reasoning"] = {"enabled": False}
         p["usage"] = {"include": True}
+        if self.model.endswith(":free"):
+            # Free models are mostly reasoning models; some ignore
+            # reasoning.enabled=false and think anyway. A 600-token cap can
+            # be eaten entirely by thinking, returning zero command lines.
+            # Floor the budget so content survives (free = no cost impact).
+            p["max_tokens"] = max(max_tokens, 2000)
         return p
 
 

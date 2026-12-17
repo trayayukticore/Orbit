@@ -1446,6 +1446,15 @@ def serve_notes(cfg: Config) -> list[str]:
             notes.append(f"speech-to-text {cfg.stt} is refused: {exc}")
     if cfg.stt_language:
         notes.append(f"spoken language: {language_name(cfg.stt_language)} ({cfg.stt_language})")
+    if not _vendor_has_key(cfg, cfg.stt) and split_spec(cfg.stt)[0] != LOCAL_VENDOR:
+        # e.g. OpenRouter planner + default OpenAI speech-to-text with no
+        # OpenAI key: typed tasks work, push-to-talk cannot. Say so at
+        # startup instead of failing silently on first talk press.
+        notes.append(
+            f"speech-to-text {cfg.stt} has no key: push-to-talk will not work "
+            "until that key is saved or local voice is turned on in Settings; "
+            "typed tasks still work"
+        )
     return notes
 
 

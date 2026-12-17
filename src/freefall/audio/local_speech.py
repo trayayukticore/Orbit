@@ -40,7 +40,10 @@ UNSUPPORTED = (
 
 
 NO_RUNTIME = (
-    "On-device speech is not part of this brain (the local-stt extra). Freefall.dmg includes it; "
+    "On-device speech is not part of this brain (the local-stt extra is not bundled "
+    "in the Windows download). Use a cloud speech key, or type your task instead."
+    if sys.platform == "win32"
+    else "On-device speech is not part of this brain (the local-stt extra). Freefall.dmg includes it; "
     "for a source install with Python 3.12 or 3.13, run in the Freefall folder: make app"
 )
 

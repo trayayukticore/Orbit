@@ -1246,6 +1246,14 @@ mod win_app {
                                     .map(|s| s.into_iter().collect())
                                     .unwrap_or_default();
                             }
+                            // Recompute facts after accepting consent: the
+                            // pre-accept snapshot has consent_covered=false,
+                            // which made the Share step silently require a
+                            // second click to advance.
+                            let facts = OnboardingFacts {
+                                consent_covered: self.consent().covers(&rec),
+                                permissions_granted: self.esc_tested_in_onboarding,
+                            };
                             let _ = self.onboarding_flow.next(facts);
                             if self.onboarding_flow.finished {
                                 self.settings.onboarded = true;
@@ -1253,6 +1261,12 @@ mod win_app {
                                 if let Some(w) = self.onboarding_win.as_ref() {
                                     w.hide();
                                 }
+                                // Start the brain + show the popover so a
+                                // finished onboarding lands on a live app,
+                                // not a hidden window and a dead backend.
+                                let _ = save_settings(&self.settings);
+                                self.open_popover();
+                                self.ensure_session_connected();
                             } else {
                                 self.settings.onboarding_resume_step =
                                     Some(self.onboarding_flow.step.key().to_string());
@@ -1532,16 +1546,25 @@ mod win_app {
         }
 
         fn restart_brain_and_session(&mut self) {
+            let had_session = self.session.is_some();
             if let Some(mut s) = self.session.take() {
                 s.close();
                 self.conn = ConnState::Off;
             }
-            if brain_launch::settings_change(
-                self.brain.is_managing_child(),
-                self.session.is_some(),
-            ) == brain_launch::SettingsChange::Restart
+            if brain_launch::settings_change(self.brain.is_managing_child(), had_session)
+                == brain_launch::SettingsChange::Restart
             {
                 self.brain.stop();
+            }
+            // Actually restart: previously this only stopped, leaving the app
+            // Unreachable after saving a key / changing provider until the
+            // user manually hit Retry or Ask. Respawn + reconnect now so
+            // "save key -> brain alive with the new provider" just works.
+            // Only when a session/brain existed or consent is already given,
+            // so a settings tweak before onboarding doesn't pop the Share
+            // window unprompted.
+            if had_session || self.disclosure_accepted() {
+                self.ensure_session_connected();
             }
         }
 
@@ -2154,11 +2177,18 @@ mod win_app {
             return;
         }
 
+        // Surface capture-start failure instead of silently streaming zero
+        // frames forever (the brain then reports a misleading no-frames
+        // error). The log line reaches the popover/history.
         if let Some(st) = stream_real.as_mut() {
-            let _ = freefall_client_core::backend::CaptureStream::start(st, &scope);
+            if let Err(e) = freefall_client_core::backend::CaptureStream::start(st, &scope) {
+                client.log.push(format!("Screen capture did not start: {e}"));
+            }
         }
         if let Some(st) = stream_fake.as_mut() {
-            let _ = freefall_client_core::backend::CaptureStream::start(st, &scope);
+            if let Err(e) = freefall_client_core::backend::CaptureStream::start(st, &scope) {
+                client.log.push(format!("Screen capture did not start: {e}"));
+            }
         }
 
         while !client.stopped() {

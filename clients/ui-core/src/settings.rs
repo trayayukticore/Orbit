@@ -111,8 +111,12 @@ impl Default for Settings {
             version: 1,
             mode: AppMode::DryRun,
             brain_url: DEFAULT_BRAIN_URL.to_string(),
-            provider: "OpenAI".to_string(),
-            model: "gpt-6-luna".to_string(),
+            // Fresh installs default to OpenRouter + its free vision model so
+            // "paste one key and it works" holds with zero credits. Saving a
+            // key for another provider switches to that provider (see
+            // provider_after_saving_key).
+            provider: "OpenRouter".to_string(),
+            model: "nvidia/nemotron-3.5-super-vl:free".to_string(),
             drive_consent: false,
             confirm_risky: true,
             countdown: 3,
@@ -429,7 +433,11 @@ pub mod brain_launch {
             };
         }
         if requested == AppMode::Drive && !drive_consent {
-            return AppMode::Background;
+            // Never silently downgrade to Background: its input path needs a
+            // bound target app and fails every command in full-screen mode,
+            // which reads as "Orbit does nothing". DryRun is the honest
+            // no-consent mode (plans, clicks nothing).
+            return AppMode::DryRun;
         }
         requested
     }
@@ -823,13 +831,18 @@ pub mod model_choice {
     }
 
     pub fn provider_after_saving_key(current: &str, account: &str) -> Option<&'static str> {
-        if !brain_launch::provider(current).scripted() {
-            return None;
-        }
+        // Saving a key is the user saying "use this provider". Switch to it
+        // unless it already is the active provider — otherwise the saved key
+        // is excluded from the brain's environment (brain_key_accounts only
+        // passes the active provider's key) and the app silently keeps
+        // launching the old provider with no key. This was the first-run
+        // break where an OpenRouter key saved in Settings never reached the
+        // brain because the default provider stayed OpenAI.
         brain_launch::PROVIDERS
             .iter()
             .find(|p| p.key_account == Some(account))
             .map(|p| p.name)
+            .filter(|name| *name != current)
     }
 
     pub fn provider_after_chatgpt_off(previous: Option<&str>) -> String {
@@ -1559,6 +1572,17 @@ mod tests {
         assert_eq!(
             model_choice::provider_after_saving_key("Demo", "GEMINI_API_KEY"),
             Some("Gemini")
+        );
+        // Saving a key switches to its provider even from a real provider,
+        // so the key is actually passed to the brain at spawn.
+        assert_eq!(
+            model_choice::provider_after_saving_key("OpenAI", "OPENROUTER_API_KEY"),
+            Some("OpenRouter")
+        );
+        // Already on that provider: no switch (keeps the user's model).
+        assert_eq!(
+            model_choice::provider_after_saving_key("OpenRouter", "OPENROUTER_API_KEY"),
+            None
         );
         assert_eq!(
             model_choice::provider_after_chatgpt_off(Some("Demo")),
