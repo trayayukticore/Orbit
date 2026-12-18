@@ -62,10 +62,15 @@ pub fn resolve_capture_target_gate(
     }
 }
 
-pub fn should_accept_key_save(state: freefall_ui_core::settings::key_check::ApiState, force: bool) -> bool {
+pub fn should_accept_key_save(
+    state: freefall_ui_core::settings::key_check::ApiState,
+    http_status: Option<u16>,
+    force: bool,
+) -> bool {
     use freefall_ui_core::settings::key_check::ApiState;
     match state {
-        ApiState::Ready | ApiState::ModelAvailable | ApiState::Authenticated => true,
+        ApiState::Ready | ApiState::ModelAvailable | ApiState::Authenticated | ApiState::UnsupportedCapability => true,
+        ApiState::ModelUnavailable => http_status == Some(200),
         ApiState::Offline | ApiState::NetworkError | ApiState::Timeout => force,
         _ => false,
     }
@@ -151,7 +156,7 @@ mod win_app {
     use windows::Win32::Foundation::{
         CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, LRESULT, WPARAM,
     };
-    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
     use windows::Win32::System::DataExchange::COPYDATASTRUCT;
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::SystemInformation::GetTickCount64;
@@ -636,6 +641,9 @@ mod win_app {
         esc_window_last_t: Option<f64>,
         secure_desktop_active: bool,
         pending_ask: Vec<(String, bool)>,
+        pending_talk_down: Option<freefall_client_core::protocol::Point>,
+        pending_audio: Vec<(f64, u32, Vec<u8>)>,
+        pending_talk_up: Option<freefall_client_core::protocol::Point>,
         voice_local_reported: Option<bool>,
         requested_settings_pane: Option<String>,
         overlay: OverlayController,
@@ -759,6 +767,9 @@ mod win_app {
                 esc_window_last_t: None,
                 secure_desktop_active: false,
                 pending_ask: Vec::new(),
+                pending_talk_down: None,
+                pending_audio: Vec::new(),
+                pending_talk_up: None,
                 voice_local_reported: None,
                 requested_settings_pane: None,
                 overlay,
@@ -983,6 +994,16 @@ mod win_app {
                 }
             };
 
+            let stt_note: Option<&'static str> = if !p.scripted()
+                && !self.settings.voice_local
+                && !secrets::has_secret("OPENAI_API_KEY")
+                && !secrets::has_secret("GEMINI_API_KEY")
+            {
+                Some("Voice transcription needs an OpenAI or Gemini API key, or Local speech in Settings -> Voice.")
+            } else {
+                None
+            };
+
             let payload = json!({
                 "solid": should_use_solid_surface(),
                 "connection": match self.conn {
@@ -994,6 +1015,7 @@ mod win_app {
                 "buddy_state": format!("{:?}", self.buddy_state).to_ascii_lowercase(),
                 "status_label": status_label,
                 "brain_note": self.brain_note,
+                "stt_note": stt_note,
                 "sending_text": sending_text,
                 "model_offer": offer,
                 "talk_shortcut": self.settings.shortcuts.talk.display(),
@@ -1004,6 +1026,8 @@ mod win_app {
                 "live_enabled": !p.scripted(),
                 "live_detail": self.live_detail,
                 "mode": self.effective_mode().as_wire(),
+                "capture_mode": self.settings.capture_mode,
+                "private_app": self.settings.private_app,
                 "drive_consent": self.settings.drive_consent,
                 "is_demo": p.scripted(),
                 "pending_confirm": pending_confirm,
@@ -1178,6 +1202,8 @@ mod win_app {
                 "capture_check_note": self.capture_check_note,
                 "talk_shortcut": self.settings.shortcuts.talk.display(),
                 "voice_on": self.settings.voice_on,
+                "drive_consent": self.settings.drive_consent,
+                "api_diag": self.api_diag,
                 "practice_note": self.practice_note,
                 "facts_consent": facts.consent_covered,
             });
@@ -1250,10 +1276,26 @@ mod win_app {
             if let Some(mut s) = self.session.take() {
                 s.close();
             }
+            self.clear_pending_talks();
             self.conn = ConnState::Off;
             self.brain_session_id = None;
             self.pending_confirm = None;
             self.overlay.send(OverlayCommand::ResolveConfirm);
+        }
+
+        fn confirm_drive_consent_dialog(&self) -> bool {
+            let msg = wide_z("Drive uses your real mouse and keyboard. Press Esc twice to stop.");
+            let title = wide_z("Allow Drive mode?");
+            let ans = unsafe {
+                windows::Win32::UI::WindowsAndMessaging::MessageBoxW(
+                    Some(self.main_hwnd),
+                    PCWSTR(msg.as_ptr()),
+                    PCWSTR(title.as_ptr()),
+                    windows::Win32::UI::WindowsAndMessaging::MB_OKCANCEL
+                        | windows::Win32::UI::WindowsAndMessaging::MB_ICONWARNING,
+                )
+            };
+            ans == windows::Win32::UI::WindowsAndMessaging::IDOK
         }
 
         fn ensure_session_connected(&mut self) {
@@ -1279,6 +1321,7 @@ mod win_app {
                 url: self.settings.brain_url.clone(),
                 provider: self.settings.provider.clone(),
                 model: self.settings.model.clone(),
+                local_endpoint: self.settings.local_endpoint.clone(),
                 live_provider: self.settings.live_provider.clone(),
                 voice_local: self.settings.voice_local,
                 voice_language: self.settings.voice_language.clone(),
@@ -1417,6 +1460,30 @@ mod win_app {
             self.session = Some(ActiveSession { cmd_tx, join });
         }
 
+        fn clear_pending_talks(&mut self) {
+            self.pending_talk_down = None;
+            self.pending_audio.clear();
+            self.pending_talk_up = None;
+        }
+
+        fn flush_pending_talks(&mut self) {
+            if self.conn != ConnState::Connected {
+                return;
+            }
+            let Some(s) = self.session.as_ref() else {
+                return;
+            };
+            if let Some(pointer) = self.pending_talk_down.take() {
+                s.send(UiCommand::TalkDown { pointer });
+            }
+            for (ts, seq, pcm16) in self.pending_audio.drain(..) {
+                s.send(UiCommand::AudioChunk { ts, seq, pcm16 });
+            }
+            if let Some(pointer) = self.pending_talk_up.take() {
+                s.send(UiCommand::TalkUp { pointer });
+            }
+        }
+
         fn begin_talk(&mut self) {
             self.audio_render.handle.stop_now();
             self.tts.stop_now();
@@ -1424,10 +1491,14 @@ mod win_app {
                 if self.session.is_none() && self.disclosure_accepted() {
                     self.ensure_session_connected();
                 }
-                if let Some(s) = self.session.as_ref() {
-                    s.send(UiCommand::TalkDown {
-                        pointer: cursor_point_physical(),
-                    });
+                let ptr = cursor_point_physical();
+                if self.conn == ConnState::Connected
+                    && let Some(s) = self.session.as_ref()
+                {
+                    s.send(UiCommand::TalkDown { pointer: ptr });
+                } else {
+                    self.clear_pending_talks();
+                    self.pending_talk_down = Some(ptr);
                 }
                 self.overlay.send(OverlayCommand::SetState {
                     state: BuddyState::Listening,
@@ -1459,13 +1530,16 @@ mod win_app {
                     state: BuddyState::Thinking,
                     detail: Some("Thinking".into()),
                 });
-                if let Some(s) = self.session.as_ref() {
-                    s.send(UiCommand::TalkUp {
-                        pointer: freefall_client_core::protocol::Point {
-                            x: pointer.x,
-                            y: pointer.y,
-                        },
-                    });
+                let release_ptr = freefall_client_core::protocol::Point {
+                    x: pointer.x,
+                    y: pointer.y,
+                };
+                if self.conn == ConnState::Connected
+                    && let Some(s) = self.session.as_ref()
+                {
+                    s.send(UiCommand::TalkUp { pointer: release_ptr });
+                } else {
+                    self.pending_talk_up = Some(release_ptr);
                 }
                 self.push_popover_state();
             }
@@ -1536,11 +1610,19 @@ mod win_app {
                 },
                 PageAction::SetMode { mode } => {
                     if let Some(m) = AppMode::from_wire(&mode) {
+                        if m == AppMode::Drive && !self.settings.drive_consent {
+                            if self.confirm_drive_consent_dialog() {
+                                self.settings.drive_consent = true;
+                            } else {
+                                self.push_all_views();
+                                return;
+                            }
+                        }
                         self.settings.mode = m;
                         let _ = save_settings(&self.settings);
-                        if let Some(mut s) = self.session.take() {
-                            s.close();
-                            self.conn = ConnState::Off;
+                        self.close_active_session();
+                        if self.disclosure_accepted() {
+                            self.ensure_session_connected();
                         }
                         self.push_all_views();
                     }
@@ -1561,6 +1643,7 @@ mod win_app {
                 PageAction::StopTask => {
                     self.audio_render.handle.stop_now();
                     self.tts.stop_now();
+                    self.clear_pending_talks();
                     if let Some(mut mic) = self.mic_capture.take() {
                         mic.stop();
                     }
@@ -1769,8 +1852,32 @@ mod win_app {
                     self.push_settings_state();
                 }
                 PageAction::RunOnboardingPractice => {
-                    self.practice_note =
-                        Some("Preview: Find Jev in Directory -> Click #2 Search -> Done (0 real clicks).".into());
+                    let disp = freefall_windows::win::capture::display_under_cursor();
+                    let cap_status = match freefall_windows::win::capture::WinCapture::new(None).and_then(|mut c| {
+                        let b = c.display_bounds(disp).ok_or("no bounds")?;
+                        let plan = freefall_client_core::privacy::plan_capture(
+                            &CaptureScope::FullScreen { display: disp },
+                            b,
+                            &[],
+                        )
+                        .map_err(|e| format!("{e:?}"))?;
+                        freefall_client_core::backend::Capture::grab(&mut c, disp, &plan)
+                    }) {
+                        Ok(f) => format!("Screen capture OK ({}x{})", f.width, f.height),
+                        Err(e) => format!("Capture unavailable ({e})"),
+                    };
+                    let py_status = std::env::current_exe()
+                        .ok()
+                        .and_then(|p| p.parent().and_then(crate::brain::find_python_for_app))
+                        .map(|plan| {
+                            if plan.bundled {
+                                "Bundled Python brain runtime ready".to_string()
+                            } else {
+                                format!("Python runtime ready ({})", plan.python.display())
+                            }
+                        })
+                        .unwrap_or_else(|| "Python runtime missing — reinstall or set FREEFALL_PYTHON".to_string());
+                    self.practice_note = Some(format!("{cap_status} · {py_status}"));
                     self.push_onboarding_state();
                 }
                 PageAction::OnboardingAction { action } => {
@@ -1805,6 +1912,12 @@ mod win_app {
                                     Some(self.onboarding_flow.step.key().to_string());
                             }
                             let _ = save_settings(&self.settings);
+                            if self.onboarding_flow.finished {
+                                self.open_popover();
+                                if self.disclosure_accepted() {
+                                    self.ensure_session_connected();
+                                }
+                            }
                         }
                         _ => {}
                     }
@@ -1951,18 +2064,7 @@ mod win_app {
                 let prev = self.settings.drive_consent;
                 if b && !self.settings.drive_consent {
                     // Explicit confirmation dialog before granting Drive consent.
-                    let msg = wide_z("Drive uses your real mouse and keyboard. Press Esc twice to stop.");
-                    let title = wide_z("Allow Drive mode?");
-                    let ans = unsafe {
-                        windows::Win32::UI::WindowsAndMessaging::MessageBoxW(
-                            Some(self.main_hwnd),
-                            PCWSTR(msg.as_ptr()),
-                            PCWSTR(title.as_ptr()),
-                            windows::Win32::UI::WindowsAndMessaging::MB_OKCANCEL
-                                | windows::Win32::UI::WindowsAndMessaging::MB_ICONWARNING,
-                        )
-                    };
-                    if ans == windows::Win32::UI::WindowsAndMessaging::IDOK {
+                    if self.confirm_drive_consent_dialog() {
                         self.settings.drive_consent = true;
                     }
                 } else {
@@ -2132,9 +2234,9 @@ mod win_app {
                         }
                         self.api_diag = diag.clone();
                         if !models.is_empty() {
-                            self.discovered_models = models;
+                            self.discovered_models = models.clone();
                         }
-                        if should_accept_key_save(diag.state, force) {
+                        if should_accept_key_save(diag.state, diag.http_status, force) {
                             match secrets::write_secret(&account, &key) {
                                 Ok(()) => {
                                     self.last_validated_label = Some(diag.title.clone());
@@ -2143,10 +2245,35 @@ mod win_app {
                                     {
                                         let np = brain_launch::provider(next_p);
                                         self.settings.provider = np.name.to_string();
-                                        self.settings.model = np.default_model.to_string();
+                                        self.settings.model = brain_launch::pick_best_model(
+                                            np.name,
+                                            np.default_model,
+                                            &self.discovered_models,
+                                        )
+                                        .unwrap_or_else(|| np.default_model.to_string());
                                     } else if !provider.is_empty() {
                                         let np = brain_launch::provider(&provider);
                                         self.settings.provider = np.name.to_string();
+                                        if let Some(best) = brain_launch::pick_best_model(
+                                            np.name,
+                                            &self.settings.model,
+                                            &self.discovered_models,
+                                        ) {
+                                            self.settings.model = best;
+                                        }
+                                    }
+                                    if diag.state == freefall_ui_core::settings::key_check::ApiState::ModelUnavailable
+                                        && diag.http_status == Some(200)
+                                        && !self.discovered_models.is_empty()
+                                    {
+                                        self.api_diag = freefall_ui_core::settings::key_check::ApiDiagnostic {
+                                            state: freefall_ui_core::settings::key_check::ApiState::Ready,
+                                            title: format!("Connected ({})", self.settings.model),
+                                            detail: "API key verified and active model selected automatically.".into(),
+                                            recommendation: String::new(),
+                                            http_status: diag.http_status,
+                                        };
+                                        self.last_validated_label = Some(self.api_diag.title.clone());
                                     }
                                     let _ = save_settings(&self.settings);
                                     self.brain_note = None;
@@ -2286,6 +2413,7 @@ mod win_app {
                         self.brain_session_id = Some(created.session);
                         self.voice_local_reported = created.voice_local;
                         self.brain_note = None;
+                        self.flush_pending_talks();
                         self.flush_pending_asks();
                     }
                     UiEvent::Disconnected(reason) => {
@@ -2482,6 +2610,12 @@ mod win_app {
                             detail: Some(clean),
                         });
                     }
+                    UiEvent::FlyTarget { x, y } => {
+                        self.overlay.send(OverlayCommand::FlyTo {
+                            target: freefall_ui_core::flight::Point::new(x, y),
+                            speed: speed_from_factor(self.settings.speed),
+                        });
+                    }
                     _ => {}
                 }
             }
@@ -2540,9 +2674,13 @@ mod win_app {
                 for ce in mic.drain() {
                     match ce {
                         CaptureAudioEvent::Chunk { pcm_le, seq } => {
-                            if let Some(s) = self.session.as_ref() {
-                                let ts = self.app_started.elapsed().as_secs_f64();
+                            let ts = self.app_started.elapsed().as_secs_f64();
+                            if self.conn == ConnState::Connected
+                                && let Some(s) = self.session.as_ref()
+                            {
                                 s.send(UiCommand::AudioChunk { ts, seq, pcm16: pcm_le });
+                            } else if self.pending_audio.len() < 750 {
+                                self.pending_audio.push((ts, seq, pcm_le));
                             }
                         }
                         CaptureAudioEvent::Level(lv) => latest_lv = Some(lv),
@@ -2573,6 +2711,7 @@ mod win_app {
                     HotkeyEvent::SingleEscape => {
                         self.audio_render.handle.stop_now();
                         self.tts.stop_now();
+                        self.clear_pending_talks();
                         if let Some(mut mic) = self.mic_capture.take() {
                             mic.stop();
                         }
@@ -2610,6 +2749,7 @@ mod win_app {
                     HotkeyEvent::DoubleEscape => {
                         self.audio_render.handle.stop_now();
                         self.tts.stop_now();
+                        self.clear_pending_talks();
                         if let Some(mut mic) = self.mic_capture.take() {
                             mic.stop();
                         }
@@ -2729,6 +2869,16 @@ mod win_app {
         names.into_iter().collect()
     }
 
+    struct SessionComGuard(bool);
+    impl Drop for SessionComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                // SAFETY: balances successful CoInitializeEx on this session worker thread.
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn run_session_thread(
         url: String,
@@ -2746,6 +2896,17 @@ mod win_app {
         sink: ChannelSink,
         cmd_rx: Receiver<UiCommand>,
     ) {
+        let mut _com_guard = SessionComGuard(false);
+        if !fake {
+            match freefall_windows::win::init() {
+                Ok(()) => _com_guard.0 = true,
+                Err(e) => {
+                    let mut s = sink;
+                    s.emit(UiEvent::Disconnected(Some(e)));
+                    return;
+                }
+            }
+        }
         let mut stream_real = (!fake).then(WinCaptureStream::new);
         let mut stream_fake = fake.then(|| fakes::FakeCaptureStream::with_fixture(scope.binding(), 128));
 
@@ -2800,7 +2961,8 @@ mod win_app {
             user_queue.lock().map(|mut q| q.drain(..).collect()).unwrap_or_default()
         }));
         if let Err(e) = client.start(std::time::Duration::from_secs(5)) {
-            client.log.push(e);
+            client.log.push(e.clone());
+            client.report_disconnected(e);
             return;
         }
 
@@ -2888,7 +3050,15 @@ mod win_app {
             if !st.settings.onboarded {
                 st.open_chrome_window(ChromeKind::Onboarding, None);
             } else {
+                if st.disclosure_accepted() {
+                    st.ensure_session_connected();
+                }
                 st.open_popover();
+            }
+        } else {
+            let mut st = state.borrow_mut();
+            if st.settings.onboarded && st.disclosure_accepted() {
+                st.ensure_session_connected();
             }
         }
 
@@ -3065,14 +3235,16 @@ mod tests {
 
     #[test]
     fn invalid_key_is_never_accepted_even_with_force() {
-        assert!(!should_accept_key_save(ApiState::InvalidKey, false));
-        assert!(!should_accept_key_save(ApiState::InvalidKey, true));
-        assert!(!should_accept_key_save(ApiState::AccessDenied, true));
-        assert!(!should_accept_key_save(ApiState::ModelUnavailable, true));
-        assert!(!should_accept_key_save(ApiState::Offline, false));
-        assert!(should_accept_key_save(ApiState::Offline, true));
-        assert!(should_accept_key_save(ApiState::Ready, false));
-        assert!(should_accept_key_save(ApiState::Authenticated, false));
+        assert!(!should_accept_key_save(ApiState::InvalidKey, Some(401), false));
+        assert!(!should_accept_key_save(ApiState::InvalidKey, Some(401), true));
+        assert!(!should_accept_key_save(ApiState::AccessDenied, Some(403), true));
+        assert!(!should_accept_key_save(ApiState::QuotaExceeded, Some(402), true));
+        assert!(!should_accept_key_save(ApiState::ModelUnavailable, Some(404), true));
+        assert!(should_accept_key_save(ApiState::ModelUnavailable, Some(200), false));
+        assert!(!should_accept_key_save(ApiState::Offline, None, false));
+        assert!(should_accept_key_save(ApiState::Offline, None, true));
+        assert!(should_accept_key_save(ApiState::Ready, Some(200), false));
+        assert!(should_accept_key_save(ApiState::Authenticated, Some(200), false));
     }
 
     #[test]

@@ -68,6 +68,9 @@
         <span id="shortcut-note" class="caption txt-hold flex-1"></span>
         <button id="btn-shortcut-action" class="btn-link" type="button">Change</button>
       </div>
+      <div id="stt-notice" class="row mt-6 hidden">
+        <span id="stt-note" class="caption txt-hold flex-1"></span>
+      </div>
       <div id="update-notice" class="row mt-6 hidden">
         <span id="update-note" class="caption txt-sky flex-1"></span>
         <button id="btn-update-download" class="btn-link" type="button">Download…</button>
@@ -88,10 +91,16 @@
       <div id="mode-segments" class="pill-segments" role="radiogroup" aria-label="Input mode">
         <button type="button" role="radio" data-mode="dry-run" aria-checked="true">Dry-run</button>
         <button type="button" role="radio" data-mode="background" aria-checked="false">Background</button>
-        <button type="button" role="radio" data-mode="drive" aria-checked="false" class="hidden">Drive</button>
+        <button type="button" role="radio" data-mode="drive" aria-checked="false">Drive</button>
         <button type="button" role="radio" data-mode="guide" aria-checked="false">Guide</button>
       </div>
       <div id="mode-note" class="muted small-text mt-6"></div>
+      <div id="dry-run-banner" class="card card-warn mt-6 hidden">
+        <div class="row">
+          <span class="caption flex-1">Dry-run mode only previews actions. Switch to Drive mode to click and type for real.</span>
+          <button id="btn-switch-drive" class="btn btn-primary btn-compact" type="button">Switch to Drive Mode</button>
+        </div>
+      </div>
     </section>
 
     <section id="confirm-section" class="sec card card-warn sec-confirm-margin hidden" role="alertdialog" aria-label="Confirmation required">

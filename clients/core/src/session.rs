@@ -99,6 +99,10 @@ pub enum UiEvent {
         seq: u32,
         pcm16: Vec<u8>,
     },
+    FlyTarget {
+        x: f64,
+        y: f64,
+    },
 }
 
 /// Destination for session UI updates.
@@ -483,6 +487,10 @@ impl<T: Transport> Client<T> {
                 unchanged: None,
             },
         )
+    }
+
+    pub fn report_disconnected(&mut self, reason: String) {
+        self.emit_ui(UiEvent::Disconnected(Some(reason)));
     }
 
     /// Check whether a pending confirmation has exceeded `countdown_s + 1s`.
@@ -886,6 +894,12 @@ impl<T: Transport> Client<T> {
             .map(|(_, m)| *m)
             .ok_or("no_frame_mapping")?;
         let events = plan::plan(&line, &mapping)?;
+        if let Some((fx, fy)) = events.iter().find_map(|ev| match ev {
+            plan::PlannedEvent::MouseMove { x, y } => Some((*x, *y)),
+            _ => None,
+        }) {
+            self.emit_ui(UiEvent::FlyTarget { x: fx, y: fy });
+        }
         if self.cfg.mode == Mode::DryRun {
             let planned: Vec<String> = events.iter().map(ToString::to_string).collect();
             return Ok(json!({ "via": "dry-run", "planned": planned }));
@@ -953,10 +967,8 @@ impl<T: Transport> Client<T> {
         Ok(strongest)
     }
 
-    /// `open "name"`: no input events. A session with a target app opens only
-    /// that app (`Notepad` is `notepad.exe`). Dry-run plans it; the clients
-    /// have no launcher yet, so acting says so instead of acknowledging it.
-    fn open(&self, name: &str) -> Result<Value, String> {
+    /// `open "name"`: launches an application or user folder safely via the backend.
+    fn open(&mut self, name: &str) -> Result<Value, String> {
         let app = |s: &str| s.trim().to_lowercase().trim_end_matches(".exe").to_string();
         if let CaptureScope::Private { name: target, .. } = &self.cfg.scope
             && app(name) != app(target)
@@ -966,7 +978,11 @@ impl<T: Transport> Client<T> {
         if self.cfg.mode == Mode::DryRun {
             return Ok(json!({ "via": "dry-run", "planned": ["open"] }));
         }
-        Err("bad_command: this client cannot open apps or folders yet".into())
+        if self.cfg.mode == Mode::Guide {
+            return Err("bad_command: nothing is posted in this mode".into());
+        }
+        let via = self.b.input.open_target(name)?;
+        Ok(json!({ "via": via, "target": name }))
     }
 
     fn run_element(&mut self, c: &WireCommand, line: &Line) -> Result<Value, String> {

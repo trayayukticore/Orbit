@@ -14,8 +14,10 @@ fn main() {
     let manifest = manifest_dir.join("manifest").join("Freefall.manifest");
     let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     if target_env == "msvc" {
-        println!("cargo:rustc-link-arg-bin=Orbit=/MANIFEST:EMBED");
-        println!("cargo:rustc-link-arg-bin=Orbit=/MANIFESTINPUT:{}", manifest.display());
+        for bin in ["Orbit", "Orbit-Setup"] {
+            println!("cargo:rustc-link-arg-bin={bin}=/MANIFEST:EMBED");
+            println!("cargo:rustc-link-arg-bin={bin}=/MANIFESTINPUT:{}", manifest.display());
+        }
     }
 
     // Compile the Win32 icon resource so Orbit.exe carries assets/orbit.ico in Explorer & Taskbar.
@@ -35,6 +37,7 @@ fn main() {
                 && status.success()
             {
                 println!("cargo:rustc-link-arg-bin=Orbit={}", res_obj.display());
+                println!("cargo:rustc-link-arg-bin=Orbit-Setup={}", res_obj.display());
             }
         } else if target_env == "msvc" {
             let res_file = PathBuf::from(&out_dir).join("orbit.res");
@@ -46,6 +49,7 @@ fn main() {
                 && status.success()
             {
                 println!("cargo:rustc-link-arg-bin=Orbit={}", res_file.display());
+                println!("cargo:rustc-link-arg-bin=Orbit-Setup={}", res_file.display());
             }
         }
     }

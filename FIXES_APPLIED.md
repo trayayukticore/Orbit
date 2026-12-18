@@ -42,3 +42,15 @@
   - Switched `FEED_REPO` to `"trayayukticore/Orbit"` and `USER_AGENT` to `"Orbit-update-check"`; aligned `tests/test_update.py` assertion with `update.USER_AGENT`.
 - **`clients/windows/packaging/build-portable.ps1` & `THIRD-PARTY-NOTICES.txt`**
   - Created reproducible portable x64 ZIP builder bundling `Orbit.exe`, `freefall-windows.exe`, `WebView2Loader.dll`, isolated Python 3.12 runtime + `freefall` package + `pywin32.pth`, `LICENSE`, `THIRD-PARTY-NOTICES.txt`, and `README.txt`.
+- **`clients/windows-app/src/bin/setup.rs`, `clients/windows-app/Cargo.toml`, `clients/windows-app/build.rs`, `clients/windows/packaging/build-installer.ps1`**
+  - Added single-file self-extracting `.exe` installer/uninstaller (`Orbit-Setup-0.3.0-x64.exe`, standalone PE with zero `WebView2Loader.dll` imports, `ORBITSFX` EOF trailer, silent CLI flags, Desktop & Start Menu `.lnk` shortcuts, `HKCU\...\Uninstall\Orbit`, and isolated self-test verification).
+
+### 5. Real Desktop Execution, Model Defaults, STT Fallback & Honest UX
+- **`clients/ui-core/src/settings.rs`**
+  - Updated default model (`gpt-4o`) and `PROVIDERS` defaults (`OpenRouter: google/gemini-2.5-flash`, `OpenAI: gpt-4o`, `Anthropic: claude-sonnet-4-5-20250929`, `Gemini: gemini-2.5-flash`, `DeepSeek: deepseek-chat`), added `brain_launch::pick_best_model`, and accepted HTTP 200 validated keys even when default alias is absent while promoting to an available vision model.
+- **`clients/core/src/{backend.rs,session.rs}`, `clients/windows/{Cargo.toml,src/keys.rs,src/win/input.rs}`, `clients/windows-app/src/app.rs`**
+  - Added `Input::open_target`, safe `resolve_open_alias` + `ShellExecuteW` Windows execution for `open <target>`, COM MTA initialization guard (`freefall_windows::win::init()` / `CoUninitialize`) on the Orbit session thread, `UiEvent::FlyTarget` overlay flight animation, and `Client::report_disconnected` surfacing session startup errors.
+- **`src/freefall/cli.py`, `tests/test_voice_local.py`, `clients/windows-app/src/brain.rs`, `clients/windows-app/src/app.rs`**
+  - Added Gemini STT fallback in `serve_notes` when `OPENAI_API_KEY` is absent and `GEMINI_API_KEY` is present, forwarded `local_endpoint` as `FREEFALL_<VENDOR>_BASE_URL`, added `pending_talk_down`/`pending_audio`/`pending_talk_up` buffering during cold connection, and added startup pre-connect when already onboarded.
+- **`clients/windows-app/{src/windows_ui.rs,src/app.rs,ui/popover.*,ui/onboarding.*,ui/app.css}`**
+  - Adjusted Popover size (`372x610`), always exposed **Drive** mode with Win32 confirmation dialog and session reconnect, added Dry-run notice + 1-click **Switch to Drive Mode**, surfaced STT and Background Private-mode hints, and replaced the fake onboarding practice preview with real local capture + Python runtime readiness checks.

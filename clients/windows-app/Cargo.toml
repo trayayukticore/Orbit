@@ -11,6 +11,10 @@ publish.workspace = true
 name = "Orbit"
 path = "src/main.rs"
 
+[[bin]]
+name = "Orbit-Setup"
+path = "src/bin/setup.rs"
+
 [features]
 default = []
 # Optional opt-in for signed builds installed under Program Files to reach elevated windows.

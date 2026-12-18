@@ -8,7 +8,7 @@
     share: { title: "What Orbit shares", subtitle: "Read once before any frame leaves this PC.", primary: "I understand" },
     permissions: { title: "Check safety and capture", subtitle: "Verify your emergency stop and local capture before running tasks.", primary: "Continue" },
     voice: { title: "Talk when you want", subtitle: "Hold your talk shortcut from any app.", primary: "Continue" },
-    practice: { title: "Try Orbit", subtitle: "Preview a safe scripted dry run.", primary: "Done" }
+    practice: { title: "Ready check", subtitle: "Verify local screen capture and brain runtime before starting.", primary: "Done" }
   };
   const ORDER = ["agent", "share", "permissions", "voice", "practice"];
 
@@ -38,6 +38,24 @@
     provSel.value = s.provider;
     ui.byId("ob-key-note").textContent = s.key_note || "";
 
+    const diag = s.api_diag || {};
+    const apiBadge = ui.byId("ob-api-badge");
+    const apiStatus = ui.byId("ob-api-status");
+    if (apiBadge && apiStatus) {
+      const apiState = diag.state || "NOT_CONFIGURED";
+      apiBadge.textContent = apiState.replace(/_/g, " ");
+      apiBadge.className = "badge " + (
+        apiState === "READY" || apiState === "AUTHENTICATED" || apiState === "MODEL_AVAILABLE"
+          ? "badge-ready"
+          : apiState === "CHECKING"
+            ? "badge-info"
+            : (apiState === "INVALID_KEY" || apiState === "ACCESS_DENIED" || apiState === "MODEL_UNAVAILABLE" || apiState === "QUOTA_EXCEEDED")
+              ? "badge-error"
+              : "badge-warn"
+      );
+      apiStatus.textContent = diag.detail || diag.title || "";
+    }
+
     ui.byId("ob-disclosure").textContent = s.disclosure_text || "";
     const isApp = s.capture_mode === "app";
     ui.byId("ob-private-row").classList.toggle("hidden", !isApp);
@@ -51,9 +69,11 @@
 
     ui.byId("perm-esc-badge").textContent = s.esc_tested ? "Passed" : "Waiting";
     ui.byId("perm-cap-state").textContent = s.capture_check_note || "Grabs one frame locally (nothing is sent).";
+    const driveChk = ui.byId("ob-drive-consent");
+    if (driveChk) driveChk.checked = !!s.drive_consent;
     ui.byId("ob-talk-keycap").textContent = s.talk_shortcut || "Ctrl+Space";
     ui.byId("ob-voice-on").checked = !!s.voice_on;
-    ui.byId("guide-stage-text").textContent = s.practice_note || "Orbit runs locally first without touching any real app.";
+    ui.byId("guide-stage-text").textContent = s.practice_note || "Runs a real local check of screen capture and your bundled Python brain runtime.";
   }
 
   ui.onMessage(function (msg) {
@@ -85,6 +105,10 @@
   });
   ui.byId("btn-open-mic-settings").addEventListener("click", function () { ui.post("open_mic_settings", {}); });
   ui.byId("btn-test-capture").addEventListener("click", function () { ui.post("test_capture", {}); });
+  const driveChk = ui.byId("ob-drive-consent");
+  if (driveChk) {
+    driveChk.addEventListener("change", function (e) { ui.post("update_settings", { drive_consent: !!e.target.checked }); });
+  }
   ui.byId("ob-voice-on").addEventListener("change", function (e) { ui.post("update_settings", { voice_on: e.target.checked }); });
   ui.byId("btn-run-guide").addEventListener("click", function () { ui.post("run_onboarding_practice", {}); });
 

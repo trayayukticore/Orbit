@@ -1414,6 +1414,16 @@ def serve_notes(cfg: Config) -> list[str]:
         # voice never goes to a company the app did not name.
         notes.append(f"speech-to-text {cfg.stt} has no key, using deepseek:asr")
         cfg.stt = "deepseek:asr"
+    elif (
+        not _vendor_has_key(cfg, cfg.stt)
+        and _key_vendor(cfg.provider) == "gemini"
+        and _vendor_has_key(cfg, cfg.provider)
+    ):
+        # When Gemini is the planner and no separate OpenAI STT key exists,
+        # reuse the user's Gemini key/model for audio transcription.
+        gem_model = split_spec(cfg.provider)[1] or "gemini-2.5-flash"
+        notes.append(f"speech-to-text {cfg.stt} has no key, using gemini:{gem_model}")
+        cfg.stt = f"gemini:{gem_model}"
     from_app = os.environ.get(APP_KEYS_ENV)
     key_vendor = _key_vendor(cfg.provider)
     if not _vendor_has_key(cfg, cfg.provider):

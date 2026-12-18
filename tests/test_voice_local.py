@@ -226,6 +226,15 @@ def test_local_stt_url_must_be_loopback():
     assert any("refused" in n for n in serve_notes(cfg))
 
 
+def test_serve_notes_falls_back_to_gemini_stt_when_only_gemini_key_is_present(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    cfg = Config(provider="gemini:gemini-2.5-flash", stt="openai:gpt-4o-mini-transcribe")
+    notes = serve_notes(cfg)
+    assert cfg.stt == "gemini:gemini-2.5-flash"
+    assert any("using gemini:gemini-2.5-flash" in n for n in notes)
+
+
 def test_cleartext_override_never_lets_local_stt_leave_the_mac(monkeypatch):
     """FREEFALL_ALLOW_CLEARTEXT_BASE_URL relaxes the general provider URL
     check; voice that stays on this Mac keeps its own loopback-only rule."""

@@ -14,7 +14,7 @@ pub enum ChromeKind {
 impl ChromeKind {
     pub const fn dip_size(self) -> (i32, i32) {
         match self {
-            Self::Popover => (360, 560),
+            Self::Popover => (372, 610),
             Self::Settings => (700, 520),
             Self::Onboarding => (720, 700),
             Self::History => (780, 520),

@@ -197,10 +197,25 @@ pub struct BrainLaunchConfig {
     pub url: String,
     pub provider: String,
     pub model: String,
+    pub local_endpoint: String,
     pub live_provider: String,
     pub voice_local: bool,
     pub voice_language: String,
     pub speech_model: String,
+}
+
+pub fn local_endpoint_env_var(provider_name: &str, endpoint: &str) -> Option<(&'static str, String)> {
+    let ep = endpoint.trim().trim_end_matches('/');
+    if ep.is_empty() {
+        return None;
+    }
+    let var = match brain_launch::provider(provider_name).vendor {
+        "ollama" => "FREEFALL_OLLAMA_BASE_URL",
+        "lmstudio" => "FREEFALL_LMSTUDIO_BASE_URL",
+        "openai-compatible" => "FREEFALL_OPENAI_COMPATIBLE_BASE_URL",
+        _ => return None,
+    };
+    Some((var, ep.to_string()))
 }
 
 #[cfg(windows)]
@@ -308,7 +323,10 @@ mod win_proc {
         let needed_accounts = brain_launch::brain_key_accounts(&cfg.provider, &cfg.live_provider);
         let mut key_map = secrets::keys_for(&needed_accounts);
         let sys_env: BTreeMap<String, String> = std::env::vars().collect();
-        let child_env = build_child_env(&sys_env, &key_map);
+        let mut child_env = build_child_env(&sys_env, &key_map);
+        if let Some((k, v)) = local_endpoint_env_var(&cfg.provider, &cfg.local_endpoint) {
+            child_env.insert(k.to_string(), v);
+        }
         let mut env_block = format_env_block_utf16(&child_env);
 
         for v in key_map.values_mut() {
@@ -650,5 +668,18 @@ mod tests {
         assert!((reconnect_backoff_s(0, 0.0) - 0.25).abs() < 1e-6);
         assert!((reconnect_backoff_s(0, 1.0) - 0.50).abs() < 1e-6);
         assert!((reconnect_backoff_s(6, 1.0) - 30.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn local_endpoint_maps_to_expected_provider_env() {
+        assert_eq!(
+            local_endpoint_env_var("Local", "http://127.0.0.1:11434/v1/"),
+            Some(("FREEFALL_OLLAMA_BASE_URL", "http://127.0.0.1:11434/v1".into()))
+        );
+        assert_eq!(
+            local_endpoint_env_var("LM Studio", "http://127.0.0.1:1234/v1"),
+            Some(("FREEFALL_LMSTUDIO_BASE_URL", "http://127.0.0.1:1234/v1".into()))
+        );
+        assert_eq!(local_endpoint_env_var("OpenAI", "http://127.0.0.1:11434/v1"), None);
     }
 }

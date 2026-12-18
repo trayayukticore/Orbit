@@ -124,6 +124,16 @@
       updNotice.classList.add("hidden");
     }
 
+    const sttNotice = ui.byId("stt-notice");
+    if (sttNotice) {
+      if (s.stt_note) {
+        sttNotice.classList.remove("hidden");
+        ui.byId("stt-note").textContent = s.stt_note;
+      } else {
+        sttNotice.classList.add("hidden");
+      }
+    }
+
     const liveChk = ui.byId("chk-live");
     liveChk.checked = !!s.live;
     liveChk.disabled = !s.live_enabled;
@@ -135,13 +145,22 @@
     const modeBtns = ui.byId("mode-segments").querySelectorAll("button[data-mode]");
     modeBtns.forEach(function (btn) {
       const m = btn.getAttribute("data-mode");
-      if (m === "drive") btn.classList.toggle("hidden", !s.drive_consent);
       btn.setAttribute("aria-checked", m === s.mode ? "true" : "false");
     });
-    ui.byId("mode-note").textContent =
-      (s.is_demo && s.mode !== "guide")
-        ? "The Demo model always runs as a dry run (or Guide): it plans and clicks nothing."
-        : (MODE_NOTES[s.mode] || "");
+    let modeNote = "";
+    if (s.is_demo && s.mode !== "guide") {
+      modeNote = "The Demo model always runs as a dry run (or Guide): it plans and clicks nothing.";
+    } else if (s.mode === "background" && (s.capture_mode !== "app" || !s.private_app)) {
+      modeNote = "Background mode needs a target app in Settings -> Privacy, or switch to Drive mode to control your full screen.";
+    } else {
+      modeNote = MODE_NOTES[s.mode] || "";
+    }
+    ui.byId("mode-note").textContent = modeNote;
+
+    const dryBanner = ui.byId("dry-run-banner");
+    if (dryBanner) {
+      dryBanner.classList.toggle("hidden", !!s.is_demo || s.mode !== "dry-run");
+    }
 
     const confirmSec = ui.byId("confirm-section");
     if (s.pending_confirm) {
@@ -249,6 +268,12 @@
     const btn = ev.target.closest("button[data-mode]");
     if (btn) ui.post("set_mode", { mode: btn.getAttribute("data-mode") });
   });
+  const switchDriveBtn = ui.byId("btn-switch-drive");
+  if (switchDriveBtn) {
+    switchDriveBtn.addEventListener("click", function () {
+      ui.post("set_mode", { mode: "drive" });
+    });
+  }
 
   ui.byId("btn-confirm-cancel").addEventListener("click", function () {
     if (lastState && lastState.pending_confirm) {

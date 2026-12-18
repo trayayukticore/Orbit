@@ -119,6 +119,77 @@ pub const EXTENDED_VKS: [u16; 16] = [
     0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2E, 0x5B, 0x5C, 0xA3, 0xA5, 0xAD, 0xAE, 0xAF,
 ];
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenTarget {
+    Command { file: String, args: Option<String> },
+    KnownFolder(&'static str),
+}
+
+/// Validates and maps user-requested app, folder, or URI names for `ShellExecuteW("open")`.
+/// Rejects empty strings, control chars, shell metacharacters, and `..` path traversal.
+pub fn resolve_open_alias(name: &str) -> Result<OpenTarget, String> {
+    let raw = name.trim();
+    if raw.is_empty() || raw.len() > 260 {
+        return Err("bad_command: invalid open target".into());
+    }
+    if raw
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '&' | '|' | ';' | '>' | '<' | '`' | '$' | '\n' | '\r'))
+        || raw.contains("..")
+    {
+        return Err("bad_command: unsafe characters in open target".into());
+    }
+
+    let lower = raw.to_ascii_lowercase();
+    if lower.starts_with("https://") || lower.starts_with("http://") {
+        return Ok(OpenTarget::Command {
+            file: raw.to_string(),
+            args: None,
+        });
+    }
+    if raw.contains('%') {
+        return Err("bad_command: unexpanded environment variables not allowed".into());
+    }
+
+    match lower.as_str() {
+        "downloads" | "my downloads" | "downloads folder" => return Ok(OpenTarget::KnownFolder("Downloads")),
+        "documents" | "my documents" | "documents folder" => return Ok(OpenTarget::KnownFolder("Documents")),
+        "desktop" | "desktop folder" => return Ok(OpenTarget::KnownFolder("Desktop")),
+        "pictures" | "photos" | "pictures folder" => return Ok(OpenTarget::KnownFolder("Pictures")),
+        "music" | "music folder" => return Ok(OpenTarget::KnownFolder("Music")),
+        "videos" | "videos folder" => return Ok(OpenTarget::KnownFolder("Videos")),
+        _ => {}
+    }
+
+    let mapped = match lower.as_str() {
+        "notepad" => "notepad.exe",
+        "calculator" | "calc" => "calc.exe",
+        "chrome" | "google chrome" => "chrome.exe",
+        "edge" | "microsoft edge" | "msedge" => "msedge.exe",
+        "firefox" | "mozilla firefox" => "firefox.exe",
+        "explorer" | "file explorer" | "files" => "explorer.exe",
+        "paint" | "ms paint" | "mspaint" => "mspaint.exe",
+        "settings" | "windows settings" | "system settings" => "ms-settings:",
+        "terminal" | "windows terminal" => "wt.exe",
+        "powershell" | "windows powershell" => "powershell.exe",
+        "vscode" | "vs code" | "visual studio code" | "code" => "code",
+        "task manager" | "taskmgr" => "taskmgr.exe",
+        "word" | "microsoft word" | "winword" => "winword.exe",
+        "excel" | "microsoft excel" => "excel.exe",
+        "powerpoint" | "microsoft powerpoint" => "powerpnt.exe",
+        "outlook" | "microsoft outlook" => "outlook.exe",
+        "spotify" => "spotify.exe",
+        "discord" => "discord.exe",
+        "cmd" | "command prompt" => "cmd.exe",
+        _ => raw,
+    };
+
+    Ok(OpenTarget::Command {
+        file: mapped.to_string(),
+        args: None,
+    })
+}
+
 pub fn is_extended(key: &str) -> bool {
     EXTENDED.contains(&key.to_ascii_lowercase().as_str())
 }
@@ -770,5 +841,30 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    #[test]
+    fn open_alias_resolver_maps_safe_targets_and_rejects_injection() {
+        assert_eq!(
+            resolve_open_alias("Notepad"),
+            Ok(OpenTarget::Command {
+                file: "notepad.exe".into(),
+                args: None
+            })
+        );
+        assert_eq!(
+            resolve_open_alias("Google Chrome"),
+            Ok(OpenTarget::Command {
+                file: "chrome.exe".into(),
+                args: None
+            })
+        );
+        assert_eq!(
+            resolve_open_alias("Downloads"),
+            Ok(OpenTarget::KnownFolder("Downloads"))
+        );
+        assert!(resolve_open_alias("").is_err());
+        assert!(resolve_open_alias("notepad & calc").is_err());
+        assert!(resolve_open_alias("../secret").is_err());
     }
 }

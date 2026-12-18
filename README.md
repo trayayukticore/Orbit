@@ -24,16 +24,22 @@
 
 ## Install
 
-### Windows 10 / 11 (x64)
+### Windows 10 / 11 (x64) — Direct `.exe` Installer (Recommended)
 
-Build `Orbit.exe` from source (requires Rust `1.85+`, Python `3.11+` or [uv](https://docs.astral.sh/uv/), and Microsoft Edge WebView2 Runtime — preinstalled on Windows 11):
+**[Download Orbit-Setup-0.3.0-x64.exe (39.3 MB)](https://github.com/trayayukticore/Orbit/releases/download/v0.3.0/Orbit-Setup-0.3.0-x64.exe)** · ([Portable ZIP](https://github.com/trayayukticore/Orbit/releases/download/v0.3.0/Orbit-0.3.0-Windows-x64-Portable.zip) · [SHA256SUMS.txt](https://github.com/trayayukticore/Orbit/releases/download/v0.3.0/SHA256SUMS.txt))
+
+1. Double-click `Orbit-Setup-0.3.0-x64.exe` — no Python, Rust, or administrator rights required. It installs Orbit per-user into `%LOCALAPPDATA%\Programs\Orbit`, adds Desktop & Start Menu shortcuts plus Add/Remove Programs uninstaller, and launches Orbit automatically.
+2. In Onboarding (or **Settings → AI Providers**), paste an API key for **OpenAI** (`gpt-4o`), **Google Gemini** (`gemini-2.5-flash`), **Anthropic**, **OpenRouter**, or **DeepSeek** (stored in Windows Credential Manager) — or connect a local **Ollama / LM Studio** server. *(No key yet? Choose **Demo** for an offline scripted preview.)*
+3. **To click, open apps, and type on your real desktop:** switch from **Dry-run** to **Drive** mode in the tray popover (or click **Switch to Drive Mode** on the Dry-run banner). Hold **`Ctrl+Space`** (or press and hold the mic button) to speak, and press **`Esc` twice within 1 second** anytime for emergency stop.
+
+Or build from source (requires Rust `1.85+`, Python `3.11+` or [uv](https://docs.astral.sh/uv/), and Microsoft Edge WebView2 Runtime — preinstalled on Windows 11):
 
 ```powershell
 git clone https://github.com/trayayukticore/Orbit && cd Orbit
 cargo build --locked --manifest-path clients/Cargo.toml -p freefall-windows-app --bin Orbit
 ```
 
-Or build the Windows Installer (`.msi`) with WiX Toolset 5 using [build-msi.ps1](clients/windows/packaging/build-msi.ps1) (installs **Orbit** to `Program Files\Orbit`, adds a Start Menu shortcut for `Orbit.exe`, and bundles the isolated Python brain). See [clients/windows/README.md](clients/windows/README.md) and [docs/windows-app/TESTING.md](docs/windows-app/TESTING.md).
+To package the standalone single-file `.exe` installer and portable ZIP locally, run `clients\windows\packaging\build-installer.ps1`. See [INSTALLATION.md](INSTALLATION.md), [clients/windows/README.md](clients/windows/README.md), and [docs/windows-app/TESTING.md](docs/windows-app/TESTING.md).
 
 ### macOS 14+ & Source Setup
 

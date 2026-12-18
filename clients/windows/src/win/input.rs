@@ -18,10 +18,13 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, HKL, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS,
     KEYBDINPUT, MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS, MOUSEINPUT, MapVirtualKeyW, SendInput, VIRTUAL_KEY, VkKeyScanExW,
 };
+use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     GUITHREADINFO, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics, GetWindowThreadProcessId,
-    PostMessageW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WindowFromPoint,
+    PostMessageW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_SHOWNORMAL,
+    WindowFromPoint,
 };
+use windows::core::PCWSTR;
 
 use super::probe;
 use crate::background::{self, Msg};
@@ -271,6 +274,38 @@ impl Input for WinInput {
             Mode::Drive => self.drive(events, target),
             Mode::DryRun | Mode::Guide => Err("bad_command: nothing is posted in this mode".into()),
         }
+    }
+
+    fn open_target(&mut self, name: &str) -> Result<&'static str, String> {
+        let resolved = keys::resolve_open_alias(name)?;
+        let (file, args) = match resolved {
+            keys::OpenTarget::Command { file, args } => (file, args),
+            keys::OpenTarget::KnownFolder(folder) => {
+                let profile = std::env::var("USERPROFILE").map_err(|_| "open: USERPROFILE is unset".to_string())?;
+                let dir = std::path::PathBuf::from(profile).join(folder);
+                (dir.to_string_lossy().into_owned(), None)
+            }
+        };
+        let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
+        let op_w = wide("open");
+        let file_w = wide(&file);
+        let args_w = args.as_deref().map(wide);
+        let args_ptr = args_w.as_ref().map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr()));
+        // SAFETY: null-terminated UTF-16 strings outlive the synchronous ShellExecuteW call.
+        let hinst = unsafe {
+            ShellExecuteW(
+                None,
+                PCWSTR(op_w.as_ptr()),
+                PCWSTR(file_w.as_ptr()),
+                args_ptr,
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if (hinst.0 as isize) <= 32 {
+            return Err(format!("open failed for {name} (code {})", hinst.0 as isize));
+        }
+        Ok("shell-open")
     }
 
     fn held(&self) -> Vec<String> {

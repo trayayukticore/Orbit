@@ -528,3 +528,6 @@ main.hist-main { flex: 1; padding: 20px; overflow: auto; display: flex; flex-dir
 
 /* Share Disclosure */
 main.share-main { padding: 24px 28px; display: flex; flex-direction: column; gap: 12px; }
+
+#dry-run-banner { padding: 8px 10px; }
+.ob-api-row { margin-top: 4px; }

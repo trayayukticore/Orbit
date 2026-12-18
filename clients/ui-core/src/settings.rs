@@ -126,7 +126,7 @@ impl Default for Settings {
             mode: AppMode::DryRun,
             brain_url: DEFAULT_BRAIN_URL.to_string(),
             provider: "OpenAI".to_string(),
-            model: "gpt-6-luna".to_string(),
+            model: "gpt-4o".to_string(),
             drive_consent: false,
             confirm_risky: true,
             countdown: 3,
@@ -328,35 +328,35 @@ pub mod brain_launch {
             name: "OpenRouter",
             vendor: "openrouter",
             key_account: Some("OPENROUTER_API_KEY"),
-            default_model: "google/gemini-3.1-flash-lite",
+            default_model: "google/gemini-2.5-flash",
             key_hint: "One key for many models: openrouter.ai/keys",
         },
         Provider {
             name: "OpenAI",
             vendor: "openai",
             key_account: Some("OPENAI_API_KEY"),
-            default_model: "gpt-6-luna",
+            default_model: "gpt-4o",
             key_hint: "platform.openai.com/api-keys",
         },
         Provider {
             name: "Anthropic",
             vendor: "anthropic",
             key_account: Some("ANTHROPIC_API_KEY"),
-            default_model: "claude-haiku-5-5",
+            default_model: "claude-sonnet-4-5-20250929",
             key_hint: "console.anthropic.com/settings/keys",
         },
         Provider {
             name: "Gemini",
             vendor: "gemini",
             key_account: Some("GEMINI_API_KEY"),
-            default_model: "gemini-3.1-flash-lite",
+            default_model: "gemini-2.5-flash",
             key_hint: "aistudio.google.com/apikey",
         },
         Provider {
             name: "DeepSeek",
             vendor: "deepseek",
             key_account: Some("DEEPSEEK_API_KEY"),
-            default_model: "deepseek-flash",
+            default_model: "deepseek-chat",
             key_hint: "platform.deepseek.com/api_keys",
         },
         Provider {
@@ -560,6 +560,53 @@ pub mod brain_launch {
             .copied()
             .find(|p| p.name.eq_ignore_ascii_case(name))
             .unwrap_or(PROVIDERS[0])
+    }
+
+    pub fn pick_best_model(provider_name: &str, current: &str, listed: &[String]) -> Option<String> {
+        if listed.is_empty() {
+            return None;
+        }
+        let cur = current.trim();
+        if !cur.is_empty()
+            && let Some(found) = listed.iter().find(|cand| {
+                cand.eq_ignore_ascii_case(cur) || cand.trim_end_matches(":latest").eq_ignore_ascii_case(cur)
+            })
+        {
+            return Some(found.clone());
+        }
+        let v = provider(provider_name).vendor;
+        let prefs: &[&str] = match v {
+            "openai" => &["gpt-4.1", "gpt-4o", "gpt-4o-mini"],
+            "anthropic" => &[
+                "claude-sonnet-4-5",
+                "claude-sonnet-4",
+                "claude-3-7-sonnet",
+                "claude-3-5-sonnet",
+            ],
+            "gemini" => &["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"],
+            "openrouter" => &[
+                "google/gemini-2.5-flash",
+                "openai/gpt-4o",
+                "anthropic/claude-sonnet-4.5",
+            ],
+            "deepseek" => &["deepseek-chat", "deepseek-reasoner"],
+            "ollama" | "lmstudio" | "openai-compatible" => &["qwen2.5vl", "qwen2.5-vl", "llava", "llama"],
+            _ => &[],
+        };
+        for p in prefs {
+            if let Some(found) = listed.iter().find(|cand| cand.eq_ignore_ascii_case(p)) {
+                return Some(found.clone());
+            }
+        }
+        for p in prefs {
+            if let Some(found) = listed
+                .iter()
+                .find(|cand| cand.to_ascii_lowercase().starts_with(&p.to_ascii_lowercase()))
+            {
+                return Some(found.clone());
+            }
+        }
+        listed.iter().find(|cand| !cand.trim().is_empty()).cloned()
     }
 
     pub fn key_accounts() -> Vec<&'static str> {
@@ -1066,8 +1113,7 @@ pub mod key_check {
                         state: ApiState::UnsupportedCapability,
                         title: "Model lacks screenshot vision".into(),
                         detail: "Key and model authenticated, but the chosen model does not support images.".into(),
-                        recommendation: "Choose a vision-capable model (for example qwen2.5vl:7b or gpt-6-luna)."
-                            .into(),
+                        recommendation: "Choose a vision-capable model (for example qwen2.5vl:7b or gpt-4o).".into(),
                         http_status: status,
                     };
                 }
@@ -1992,7 +2038,7 @@ mod tests {
 
     #[test]
     fn provider_capability_registry_detects_vision_and_local_providers() {
-        let caps_oai = brain_launch::capabilities("OpenAI", "gpt-6-luna");
+        let caps_oai = brain_launch::capabilities("OpenAI", "gpt-4o");
         assert!(caps_oai.image_understanding && caps_oai.tool_calling && !caps_oai.local_execution);
 
         let caps_ds = brain_launch::capabilities("DeepSeek", "deepseek-v4-pro");
@@ -2002,5 +2048,15 @@ mod tests {
         assert!(caps_loc.local_execution && caps_loc.image_understanding);
         assert!(brain_launch::LANGUAGES.iter().any(|&(c, _)| c == "te"));
         assert!(brain_launch::LANGUAGES.iter().any(|&(c, _)| c == "en-IN"));
+
+        let listed = vec!["gpt-4o-mini".into(), "gpt-4o".into(), "gpt-4.1".into()];
+        assert_eq!(
+            brain_launch::pick_best_model("OpenAI", "nonexistent", &listed).as_deref(),
+            Some("gpt-4.1")
+        );
+        assert_eq!(
+            brain_launch::pick_best_model("OpenAI", "gpt-4o", &listed).as_deref(),
+            Some("gpt-4o")
+        );
     }
 }

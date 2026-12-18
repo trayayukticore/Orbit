@@ -33,6 +33,10 @@
           <button id="ob-save-key" type="button" class="btn btn-primary">Save key</button>
         </div>
         <div id="ob-key-note" class="caption"></div>
+        <div class="row">
+          <span id="ob-api-badge" class="badge">Not configured</span>
+          <span id="ob-api-status" class="caption flex-1"></span>
+        </div>
       </div>
       <div class="row">
         <button id="ob-try-demo" type="button" class="btn">Try Demo (no key)</button>
@@ -73,6 +77,13 @@
         </div>
         <button id="btn-test-capture" class="btn" type="button">Test capture</button>
       </div>
+      <div class="perm-row">
+        <div class="flex-1">
+          <div class="headline">4. Drive mode permission</div>
+          <div class="caption">Allow Drive mode (control real mouse &amp; keyboard; Esc twice stops).</div>
+        </div>
+        <input id="ob-drive-consent" type="checkbox" aria-label="Allow Drive mode">
+      </div>
       <div class="card">
         <div class="headline">Administrator windows (UIPI)</div>
         <div class="caption">Windows blocks standard apps from typing into or catching Esc over elevated Administrator windows; Orbit never asks for admin rights.</div>
@@ -97,11 +108,15 @@
 
     <section id="step-practice" class="stack-lg hidden">
       <div class="stage">
-        <div class="headline">Try the scripted Demo flow</div>
-        <div id="guide-stage-text" class="muted">Orbit runs locally first without touching any real app.</div>
+        <div class="headline">Verify local readiness</div>
+        <div id="guide-stage-text" class="muted">Runs a real local check of screen capture and your bundled Python brain runtime.</div>
         <div class="row">
-          <button id="btn-run-guide" class="btn btn-primary" type="button">Run Demo Preview</button>
+          <button id="btn-run-guide" class="btn btn-primary" type="button">Run local self-check</button>
         </div>
+      </div>
+      <div class="card">
+        <div class="headline mb-6">How to use Orbit after setup</div>
+        <div class="caption">1. Switch to Drive mode to act for real · 2. Hold Ctrl+Space or mic to speak · 3. Press Esc twice to stop</div>
       </div>
     </section>
   </main>
